@@ -39,3 +39,25 @@ void wc_exit(u8 rc) __naked
     ret
   __endasm;
 }
+
+// _TURBOPL (0x0E) is also ours - not wrapped by vgm_wc_api.lib. Our
+// esp_wait_busy()/esp_wr_end()/etc. timeouts are plain iteration counters,
+// not real-time based, so they implicitly assume a specific Z80 clock; if WC
+// was left in turbo mode before the plugin started, the same iteration
+// budget covers less real time and could cut SPI exchanges with the esp32
+// short. Pinning a known frequency for the whole plugin lifetime removes
+// that as a variable - set once at startup, left as-is on exit (per user
+// request, not restored to whatever WC had before). No parameters (avoids
+// depending on exactly how two u8 args would be register-assigned under
+// --sdcccall 1 - not worth the risk for a fixed value), and IX isn't
+// preserved since _WCAPI clobbering it is already tolerated by every other
+// call in this file.
+void wc_set_freq_14mhz() __naked
+{
+  __asm
+    ld b, #0x00      ; type: Z80 frequency
+    ld c, #0x02      ; %10 = 14 MHz
+    ld a, #_TURBOPL
+    jp _WCAPI
+  __endasm;
+}

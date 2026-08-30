@@ -12,12 +12,20 @@
 // This used to be `const u8 state_esp = 0;`, written to via `*(u8*)&state_esp`
 // as a code-size trick (skip GSINIT zero-init - a const's value is already
 // known at compile time). That's undefined behavior (modifying a const
-// object), and SDCC 4.6.0's more aggressive optimizer actually exploits it:
-// it folds `state_esp != 1` to a compile-time-constant `true` (since the
-// const's initializer is 0), permanently ignoring the "write" - which is
-// exactly why esp32 detection always failed after the 4.0.0->4.6.0 bump.
-// Plain (non-const) global; BSS zero-init already makes it start at 0.
-u8 state_esp;
+// object), and SDCC 4.6.0's more aggressive optimizer exploited it (folded
+// `state_esp != 1` to a compile-time-constant `true`), so it was replaced
+// with a plain global on the assumption that BSS zero-init makes it start
+// at 0. That assumption was WRONG for this project: crt0.s never calls
+// GSINIT (just `jp _main`), and hex2bin fills any address with no real hex
+// record with 0xFF, not 0 - confirmed by reading obj/out.bin directly at
+// state_esp's address (0xA800), which held 0xFF. So a truly-uninitialized
+// global here always reads 0xFF on load, `!state_esp` is always false,
+// esp_init() never runs, and error_esp() fires unconditionally - this is
+// what actually broke esp32 detection, not (only) the const-UB optimizer
+// fold. Fix: give it a real (non-zero) initializer so SDCC places it in the
+// _DATA area with actual bytes in the loaded blob (like the original const
+// did), and check against the real fill/sentinel value instead of 0.
+u8 state_esp = 0xFF;
 
 #define FS_BUF_SIZE 0x1000
 u8 fs_buf[FS_BUF_SIZE]; // at 0xAE00 (_PAGE2 to get page)
@@ -35,6 +43,12 @@ char file_name[33];
 // STEP 3 of the gradual reintroduction: live stats.
 u32 total_samples;
 u8 xm_handle;
+
+// Set right after a successful play_xm() (track is genuinely PLAYING at that
+// point); compared against TRACK_GET_INFO's ESP_REG_TRACK_STATUS on every
+// poll so a PLAYING->STOPPED transition (loop limit reached, track stopped
+// itself) can be told apart from a track that was simply never started.
+u8 last_track_status;
 
 // --- Extensions ---------------------------
 // file_ext is the matched entry's index into wc_h.c's ext[] table, so this
@@ -196,11 +210,26 @@ bool play_xm()
   }
 
   esp_cmd(ESP_CMD_TRACK_INIT);
-  esp_wait_busy(10000);
+  // TRACK_INIT now blocks on the firmware side while it measures the song's
+  // total sample count, capped at XM_MEASURE_MAX_US = 5s (tracker.cpp) - so
+  // this needs to comfortably cover 5s of real time, not the ~150ms the old
+  // 10000-iteration budget worked out to at 14MHz (each esp_wait_busy()
+  // iteration is a raw SPI status-register read, not a real-time wait).
+  // Iteration count isn't hardware-calibrated, so this is padded well past
+  // the 5s firmware cap - bump further if TRACK_INIT still times out.
+  esp_wait_busy(1000000);
 
   last_esp_status = esp_rd_reg8(ESP_REG_STATUS);
   if (last_esp_status != ESP_ST_READY)
     return false;
+
+  // Play just one loop instead of looping forever. TRACK_INIT resets the
+  // limit back to 0 (infinite), so this must be (re)issued after every
+  // TRACK_INIT/TRACK_RESET, not just once.
+  esp_wr_reg8(ESP_REG_OBJ_HANDLE, xm_handle);
+  esp_wr_reg8(ESP_REG_TRACK_MAX_LOOP_COUNT, 1);
+  esp_cmd(ESP_CMD_TRACK_SET_PARAMS);
+  esp_wait_busy(10000);
 
   esp_cmd(ESP_CMD_TRACK_PLAY);
   esp_wait_busy(10000);
@@ -339,7 +368,7 @@ void xm_draw_stats_labels()
 
 // wc_prsrw()'s text pointer MUST be in #8000-#BFFF (our own code/data
 // window) - but this plugin runs on WC's OWN stack, which lives in a
-// DIFFERENT window (#4000-#7FFF, per plugins/READ_ME.TXT: "стек... в Win 1
+// DIFFERENT window (#4000-#7FFF, per plugins/READ_ME.TXT: "СЃС‚РµРє... РІ Win 1
 // #4000-#7FFF"). Local (stack-allocated) char buffers passed to wc_prsrw()
 // are therefore in the WRONG memory window entirely - this is almost
 // certainly why xm_draw_static_labels() (string literal + a global array,
@@ -349,16 +378,52 @@ void xm_draw_stats_labels()
 static char hexbuf[2];
 static char decbuf[3];
 static char timebuf[5];
+static char barbuf[BAR_WIDTH];
+
+#define BAR_FILLED_CH '='
+#define BAR_EMPTY_CH  '-'
+
+void draw_progress_bar(u32 samples, u32 total)
+{
+  u16 filled, i;
+
+  if (total)
+  {
+    filled = (u16)(((u32)samples * BAR_WIDTH) / total);
+    if (filled > BAR_WIDTH)
+      filled = BAR_WIDTH;
+  }
+  else
+    filled = 0;   // total length unknown (measurement timed out) - show empty
+
+  for (i = 0; i < BAR_WIDTH; i++)
+    barbuf[i] = (i < filled) ? BAR_FILLED_CH : BAR_EMPTY_CH;
+
+  wc_prsrw(&win_xm, barbuf, ROW_BAR, BAR_X, BAR_WIDTH);
+}
 
 void xm_update_info()
 {
-  u8 pattern, row;
+  u8 pattern, row, status;
   u16 bpm;
   u32 samples;
 
   esp_wr_reg8(ESP_REG_OBJ_HANDLE, xm_handle);
   esp_cmd(ESP_CMD_TRACK_GET_INFO);
   esp_wait_busy(2000);
+
+  // TRACK_GET_INFO already writes ESP_REG_TRACK_STATUS (same register
+  // TRACK_GET_STATE reports), so no separate command is needed to catch the
+  // PLAYING->STOPPED transition once the loop-count limit is reached.
+  status = esp_rd_reg8(ESP_REG_TRACK_STATUS);
+  if (last_track_status == TRACK_OBJ_ST_PLAYING && status == TRACK_OBJ_ST_STOPPED)
+  {
+    esp_cmd(ESP_CMD_KILL_OBJECTS);
+    esp_wait_busy(10000);
+    wc_rresb(&win_xm);
+    wc_exit(WC_NEXT_FILE);
+  }
+  last_track_status = status;
 
   pattern = esp_rd_reg8(ESP_REG_TRACK_PATTERN);
   row     = esp_rd_reg8(ESP_REG_TRACK_ROW);
@@ -383,17 +448,23 @@ void xm_update_info()
   put_time(timebuf, total_samples / 44100UL);
   wc_prsrw(&win_xm, timebuf, ROW_TIME, 15, 5);
 
-  // Progress bar skipped for now per user request - reintroduce as its own
-  // separate step once Pattern/Row/BPM/Time are confirmed stable.
+  draw_progress_bar(samples, total_samples);
+
 }
 
 void main_start()
 {
   u8 frame_ctr;
 
+  // Pin the Z80 clock for the whole plugin lifetime - our esp_wait_busy()
+  // timeouts are iteration counters, not real time, so leaving WC's turbo
+  // setting as-is would make esp32 SPI timing margins depend on whatever
+  // frequency happened to be active before the plugin started.
+  wc_set_freq_14mhz();
+
   copy_file_name();
 
-  if (!state_esp)
+  if (state_esp == 0xFF)
     state_esp = esp_init() ? 1 : 2;
 
   if (state_esp != 1)
@@ -419,7 +490,8 @@ void main_start()
   wc_prwow(&win_xm);
   xm_draw_static_labels();
   xm_draw_stats_labels();
-  xm_update_info();   // single call for now - periodic re-calling is a separate step, once this is confirmed stable
+  last_track_status = TRACK_OBJ_ST_PLAYING;
+  xm_update_info();
 
   frame_ctr = 0;
 
@@ -430,14 +502,11 @@ void main_start()
       halt
     __endasm;
 
-    // DEBUG: periodic xm_update_info() disabled - isolating whether repeated
-    // wc_prsrw() calls over time (not just one initial call) is what causes
-    // the screen to fill with garbage after a while.
-    // if (++frame_ctr >= 10)   // ~5 updates/sec at 50Hz
-    // {
-    //   frame_ctr = 0;
-    //   xm_update_info();
-    // }
+    if (++frame_ctr >= 10)   // ~5 updates/sec at 50Hz
+    {
+      frame_ctr = 0;
+      xm_update_info();
+    }
 
     if (wc_key_pgdn())   // PgDn - unload and go to next file
     {
