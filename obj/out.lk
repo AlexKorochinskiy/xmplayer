@@ -1,0 +1,11 @@
+-mjwx
+-i obj/out.hex
+-b _CODE = 0x8003
+-b _DATA = 0xa800
+-k E:\SDCC\4.6.0\bin\..\lib\z80
+-l vgm_wc_api.lib
+-l z80
+obj/out.rel
+obj/crt0.rel
+
+-e

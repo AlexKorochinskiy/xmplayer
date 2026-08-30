@@ -1,0 +1,166 @@
+ASxxxx Assembler V05.50.4+NoICE+SDCCmods-WIP-R14  (Zilog Z80 / Hitachi HD64180 / ZX-Next / eZ80 / R800)                               Page 1
+Hexadecimal [32-Bits]
+
+Symbol Table
+
+    .__.$$$.                                                    =   00002710 L
+    .__.ABS.                                                    =   00000000 G
+    .__.CPU.                                                    =   00000000 L
+    .__.H$L.                                                    =   00000000 L
+    _BORDER                                                     =   000000FE 
+    _SPI_CTRL                                                   =   00000077 
+    _SPI_DATA                                                   =   00000057 
+    _TS_BORDER                                                  =   00000FAF 
+    _TS_CACHECONF                                               =   00002BAF 
+    _TS_DMACTR                                                  =   000027AF 
+    _TS_DMADADDRH                                               =   00001EAF 
+    _TS_DMADADDRL                                               =   00001DAF 
+    _TS_DMADADDRX                                               =   00001FAF 
+    _TS_DMALEN                                                  =   000026AF 
+    _TS_DMANUM                                                  =   000028AF 
+    _TS_DMANUMH                                                 =   00002CAF 
+    _TS_DMASADDRH                                               =   00001BAF 
+    _TS_DMASADDRL                                               =   00001AAF 
+    _TS_DMASADDRX                                               =   00001CAF 
+    _TS_DMASTATUS                                               =   000027AF 
+    _TS_DMAWPA                                                  =   00002DAF 
+    _TS_DMAWPD                                                  =   000025AF 
+    _TS_FDDVIRT                                                 =   000029AF 
+    _TS_FMADDR                                                  =   000015AF 
+    _TS_GXOFFSH                                                 =   000003AF 
+    _TS_GXOFFSL                                                 =   000002AF 
+    _TS_GYOFFSH                                                 =   000005AF 
+    _TS_GYOFFSL                                                 =   000004AF 
+    _TS_HSINT                                                   =   000022AF 
+    _TS_INTMASK                                                 =   00002AAF 
+    _TS_MEMCONFIG                                               =   000021AF 
+    _TS_PAGE0                                                   =   000010AF 
+    _TS_PAGE1                                                   =   000011AF 
+    _TS_PAGE2                                                   =   000012AF 
+    _TS_PAGE3                                                   =   000013AF 
+    _TS_PALSEL                                                  =   000007AF 
+    _TS_SGPAGE                                                  =   000019AF 
+    _TS_STATUS                                                  =   000000AF 
+    _TS_SYSCONFIG                                               =   000020AF 
+    _TS_T0GPAGE                                                 =   000017AF 
+    _TS_T0XOFFSH                                                =   000041AF 
+    _TS_T0XOFFSL                                                =   000040AF 
+    _TS_T0YOFFSH                                                =   000043AF 
+    _TS_T0YOFFSL                                                =   000042AF 
+    _TS_T1GPAGE                                                 =   000018AF 
+    _TS_T1XOFFSH                                                =   000045AF 
+    _TS_T1XOFFSL                                                =   000044AF 
+    _TS_T1YOFFSH                                                =   000047AF 
+    _TS_T1YOFFSL                                                =   000046AF 
+    _TS_TMPAGE                                                  =   000016AF 
+    _TS_TSCONFIG                                                =   000006AF 
+    _TS_VCONFIG                                                 =   000000AF 
+    _TS_VPAGE                                                   =   000001AF 
+    _TS_VSINTH                                                  =   000024AF 
+    _TS_VSINTL                                                  =   000023AF 
+ASxxxx Assembler V05.50.4+NoICE+SDCCmods-WIP-R14  (Zilog Z80 / Hitachi HD64180 / ZX-Next / eZ80 / R800)                               Page 2
+Hexadecimal [32-Bits]
+
+Symbol Table
+
+  0 ___str_11                                                       00000793 R
+  0 ___str_12                                                       0000079D R
+  0 ___str_13                                                       000007A5 R
+  0 ___str_14                                                       000007AC R
+  0 ___str_15                                                       000007B2 R
+  0 ___str_9                                                        000005F0 R
+    __divuchar                                                      ******** GX
+    __divuint                                                       ******** GX
+    __divulong                                                      ******** GX
+    __moduchar                                                      ******** GX
+    __moduint                                                       ******** GX
+    __modulong                                                      ******** GX
+  0 __str_0                                                         0000028C R
+  0 __str_1                                                         00000296 R
+  0 __str_2                                                         00000297 R
+  0 __str_3                                                         000002AD R
+  0 __str_4                                                         000002CD R
+  0 __str_5                                                         000002EB R
+  0 __str_6                                                         00000300 R
+  0 __str_7                                                         0000030E R
+  0 __str_8                                                         00000317 R
+  0 _about                                                          0000054F GR
+  1 _call_type                                                      00001008 GR
+  0 _copy_file_name                                                 000005A1 GR
+  1 _decbuf                                                         00001034 R
+  0 _err_no_esp                                                     00000232 GR
+  0 _err_out_of_mem                                                 00000244 GR
+  0 _err_playback                                                   00000256 GR
+  0 _error_esp                                                      00000562 GR
+  0 _error_oom                                                      00000575 GR
+  0 _error_playback                                                 0000058B GR
+  0 _esp_cmd                                                        00000005 GR
+  0 _esp_create_obj                                                 000001F7 GR
+  0 _esp_init                                                       00000225 GR
+  0 _esp_rd_end                                                     0000018B GR
+  0 _esp_rd_reg32                                                   00000037 GR
+  0 _esp_rd_reg8                                                    0000001E GR
+  0 _esp_rd_regs                                                    000000A5 GR
+  0 _esp_send_dma                                                   00000127 GR
+  0 _esp_wait_busy                                                  000001D5 GR
+  0 _esp_wait_status                                                0000019A GR
+  0 _esp_wr_end                                                     00000118 GR
+  0 _esp_wr_reg32                                                   000000E8 GR
+  0 _esp_wr_reg8                                                    000000D1 GR
+  1 _file_ext                                                       00001007 GR
+  1 _file_name                                                      0000100C GR
+  1 _filesize                                                       00001003 GR
+  1 _fs_buf                                                         00000001 GR
+  1 _hexbuf                                                         00001032 R
+  1 _last_esp_status                                                00001009 GR
+  0 _main                                                           000009AD GR
+  0 _main_start                                                     000008DA GR
+  1 _p_file_name                                                    0000100A GR
+  0 _play_xm                                                        00000329 GR
+  0 _put_dec3                                                       00000633 GR
+ASxxxx Assembler V05.50.4+NoICE+SDCCmods-WIP-R14  (Zilog Z80 / Hitachi HD64180 / ZX-Next / eZ80 / R800)                               Page 3
+Hexadecimal [32-Bits]
+
+Symbol Table
+
+  0 _put_hex2                                                       000005F6 GR
+  0 _put_hex2_hexch_10000_105                                       00000622 R
+  0 _put_time                                                       00000690 GR
+  1 _ret_sp                                                         00001001 GR
+  1 _state_esp                                                      00000000 GR
+    _strlen                                                         ******** GX
+  1 _timebuf                                                        00001037 R
+  1 _total_samples                                                  0000102D GR
+  0 _wait_esc_key                                                   0000053E GR
+  0 _wait_frames                                                    00000546 GR
+  0 _wc_exit                                                        00000000 GR
+    _wc_key_esc                                                     ******** GX
+    _wc_key_pgdn                                                    ******** GX
+    _wc_key_pgup                                                    ******** GX
+    _wc_load512                                                     ******** GX
+    _wc_prsrw                                                       ******** GX
+    _wc_prsrw_attr                                                  ******** GX
+    _wc_prwow                                                       ******** GX
+    _wc_rresb                                                       ******** GX
+  0 _win_about                                                      0000027A GR
+  0 _win_xm                                                         00000268 GR
+  0 _xm_draw_static_labels                                          000005C6 GR
+  0 _xm_draw_stats_labels                                           0000073D GR
+  1 _xm_handle                                                      00001031 GR
+  0 _xm_update_info                                                 000007B6 GR
+
+ASxxxx Assembler V05.50.4+NoICE+SDCCmods-WIP-R14  (Zilog Z80 / Hitachi HD64180 / ZX-Next / eZ80 / R800)                               Page 4
+Hexadecimal [32-Bits]
+
+Area Table
+
+   0 _CODE                                      size      9D6   flags    0
+   1 _DATA                                      size     103C   flags    0
+   2 _INITIALIZED                               size        0   flags    0
+   3 _DABS                                      size        0   flags    8
+   4 _HOME                                      size        0   flags    0
+   5 _GSINIT                                    size        0   flags    0
+   6 _GSFINAL                                   size        0   flags    0
+   7 _INITIALIZER                               size        0   flags    0
+   8 _CABS                                      size        0   flags    8
+
