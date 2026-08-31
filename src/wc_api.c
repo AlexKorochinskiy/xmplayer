@@ -23,8 +23,21 @@ u8   wc_load512(u16 dest, u8 blocks);
 u8   wc_key_esc(void);
 u8   wc_key_pgup(void);
 u8   wc_key_pgdn(void);
+u8   wc_key_space(void);
 void wc_prsrw(void *win, const u8 *text, u8 y, u8 x, u16 len);
 void wc_prsrw_attr(void *win, const u8 *text, u8 y, u8 x, u16 len, u8 attr);
+
+// y/x are 1-based; returns the character cell's address (relative to the
+// #C000 window GADRW/PRWOW/PRSRW etc. all leave mapped in on exit) - see
+// main.c's bar_attr_ofs for how the attribute-plane byte is derived from it.
+u16 wc_gadrw(void *win, u8 y, u8 x);
+
+// param_num is 1-based (matching WC's own PRM_PL doc, "i:A' - номер
+// параметра (от 1 до 8)" - NOT 0-based as a third-party reference wrongly
+// suggested, see main.c's stop_on_error()); returns the 1-based selected
+// option index ("от 1 до 10"), or 0xFF if the plugin header doesn't declare
+// that parameter at all.
+u8 wc_prm_pl(u8 param_num);
 
 // wc_exit is ours, not theirs - it unwinds our own crt0.s's saved SP
 // (_ret_sp) to return control to WC, so there's no equivalent in their
@@ -37,27 +50,5 @@ void wc_exit(u8 rc) __naked
   __asm
     ld sp, (_ret_sp)
     ret
-  __endasm;
-}
-
-// _TURBOPL (0x0E) is also ours - not wrapped by vgm_wc_api.lib. Our
-// esp_wait_busy()/esp_wr_end()/etc. timeouts are plain iteration counters,
-// not real-time based, so they implicitly assume a specific Z80 clock; if WC
-// was left in turbo mode before the plugin started, the same iteration
-// budget covers less real time and could cut SPI exchanges with the esp32
-// short. Pinning a known frequency for the whole plugin lifetime removes
-// that as a variable - set once at startup, left as-is on exit (per user
-// request, not restored to whatever WC had before). No parameters (avoids
-// depending on exactly how two u8 args would be register-assigned under
-// --sdcccall 1 - not worth the risk for a fixed value), and IX isn't
-// preserved since _WCAPI clobbering it is already tolerated by every other
-// call in this file.
-void wc_set_freq_14mhz() __naked
-{
-  __asm
-    ld b, #0x00      ; type: Z80 frequency
-    ld c, #0x02      ; %10 = 14 MHz
-    ld a, #_TURBOPL
-    jp _WCAPI
   __endasm;
 }

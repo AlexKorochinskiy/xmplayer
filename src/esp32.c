@@ -13,7 +13,7 @@
 #define SPI_ESP_CS_ON  0x13
 #define SPI_ESP_CS_OFF 0x03
 
-u32 esp_wait_busy(u32 timeout);
+u8 esp_wait_busy(u16 max_frames);
 
 void esp_cmd(u8 cmd)
 {
@@ -117,7 +117,7 @@ void esp_send_dma(u16 a, u8 p, u16 l, u16 n)
   SPI_CTRL = SPI_ESP_CS_OFF;
 
   esp_wr_end();
-  esp_wait_busy(60000);
+  esp_wait_busy(100);   // 2s - esp32 consuming one DMA'd chunk should be near-instant
 }
 
 void esp_rd_end()
@@ -128,18 +128,38 @@ void esp_rd_end()
   SPI_CTRL = SPI_ESP_CS_OFF;
 }
 
-u32 esp_wait_status(u8 status, u32 timeout)
+// Both wait against WC's own frame timer (_TMN, 0x6009 - a 16-bit counter
+// incremented at 50Hz by WC's interrupt) instead of a raw SPI-poll
+// iteration count. An iteration count isn't real time - it depends on the
+// current Z80 clock, which xmplay doesn't control (WC's turbo setting
+// could be anything when the plugin starts) - and an uncalibrated guess
+// already caused one real bug (TRACK_INIT timing out early on heavier
+// files, see main.c's esp_wait_ready() history/comment). Returns 1 if the
+// awaited condition was seen within max_frames, 0 on timeout.
+u8 esp_wait_status(u8 status, u16 max_frames)
 {
-  while (--timeout) if (esp_rd_reg8(ESP_REG_STATUS) == status) break;
+  u16 start = *(u16*)_TMN;
 
-  return timeout;
+  while ((u16)(*(u16*)_TMN - start) < max_frames)
+  {
+    if (esp_rd_reg8(ESP_REG_STATUS) == status)
+      return 1;
+  }
+
+  return 0;
 }
 
-u32 esp_wait_busy(u32 timeout)
+u8 esp_wait_busy(u16 max_frames)
 {
-  while (--timeout) if (esp_rd_reg8(ESP_REG_STATUS) != ESP_ST_BUSY) break;
+  u16 start = *(u16*)_TMN;
 
-  return timeout;
+  while ((u16)(*(u16*)_TMN - start) < max_frames)
+  {
+    if (esp_rd_reg8(ESP_REG_STATUS) != ESP_ST_BUSY)
+      return 1;
+  }
+
+  return 0;
 }
 
 int esp_create_obj(u32 size, u8 type)
@@ -147,7 +167,7 @@ int esp_create_obj(u32 size, u8 type)
   esp_wr_reg32(ESP_REG_DATA_SIZE, size);
   esp_wr_reg8(ESP_REG_OBJ_TYPE, type);
   esp_cmd(ESP_CMD_MAKE_OBJECT);
-  esp_wait_busy(20000);
+  esp_wait_busy(100);   // 2s - object allocation should be near-instant
   // +++ check error
 
   return esp_rd_reg8(ESP_REG_OBJ_HANDLE);
