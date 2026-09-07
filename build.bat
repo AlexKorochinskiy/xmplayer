@@ -2,7 +2,7 @@ REM NOTE: xmplay pins its OWN SDCC version here, independent of the rest of
 REM ft812sdk (which stays on 4.0.0 for ABI reasons - see project memory on
 REM the earlier shared-lib ABI mismatch incident). 4.6.0 is needed here
 REM specifically for --sdcccall 1, required to link demyanenko-d/
-REM VGMPLAY.WMF's wc_api library (vgm_wc_api.lib) - our own hand-rolled
+REM VGMPLAY.WMF's wc_api library (wc_api.lib) - our own hand-rolled
 REM PRSRW+PRIAT implementations corrupted esp32 file loading in three
 REM different shapes and were abandoned in favor of their tested code.
 set SDCC=E:\SDCC\4.6.0
@@ -14,7 +14,7 @@ del /q /s obj >nul
 sdasz80 -o obj/crt0.rel src/crt0.s
 if errorlevel 1 pause & exit
 
-sdcc -Isrc -I../lib/sdk -I../../../esp32/src/main -mz80 --sdcccall 1 --std-sdcc11 --opt-code-speed --no-std-crt0 obj/crt0.rel --code-loc 0x8003 --data-loc 0xA800 src/main.c vgm_wc_api.lib -o obj/out.hex
+sdcc -Isrc -I../lib/sdk -I../../../esp32/src/main -mz80 --sdcccall 1 --std-sdcc11 --opt-code-speed --no-std-crt0 obj/crt0.rel --code-loc 0x8003 --data-loc 0xA800 src/main.c wc_api.lib -o obj/out.hex
 if errorlevel 1 pause & exit
 if exist obj/out.hex hex2bin obj/out.hex >nul
 

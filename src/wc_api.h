@@ -17,6 +17,8 @@
 #define _WCAPI  0x6006 // точка доступа к функциям
 #define _TMN    0x6009 // синхра. переменная-таймер, инкрементится по инту
 
+#define _HEI    0x600E // screen height in text rows: 25, 30 or 36 (see plugins/READ_ME.TXT)
+
 //---------------------------------------
 // API functions
 #define _MNGC_PL 0x00  // включение страницы на 0xC000 (из выделенного блока)

@@ -65,11 +65,24 @@ enum
 // auto-center) - no wc_prsrw() calls yet, still just static wnd_txt like
 // before. This exact size/position was already confirmed stable on its own
 // earlier (before wc_prsrw/live-info were layered on top).
-const WC_TX_WINDOW win_xm =
+// win_xm_tpl is the compile-time template (const -> lands in CODE, so its
+// bytes are genuinely baked into the loaded blob - unlike a non-const
+// initialized global here, which would NOT be: this project's crt0.s never
+// calls GSINIT, so _INITIALIZED-area bytes are simply absent from out.bin
+// and read back as hex2bin's 0xFF fill regardless of the initializer given
+// (confirmed by inspecting obj/out.bin - state_esp's own "give it a real
+// initializer" fix above only works because 0xFF was picked to coincide
+// with that fill value, not because the initializer is actually emitted).
+// win_xm (below) is the mutable, actually-used instance: memcpy'd from this
+// template at the point of use (see main_start()), then y_pos is patched to
+// the real HEI-based center (HEI = screen height, 25/30/36 rows, see
+// wc_api.h - WC's own 255,255 "auto-center" sentinel doesn't work on this
+// WC build, see win_about's history below).
+const WC_TX_WINDOW win_xm_tpl =
 {
   /* window with header and text + shadow (0x80) */  WC_WIND_HDR_TXT | 0x80,
   /* cursor color mask             */  0,
-  /* X,Y (position)                */  25, 10,
+  /* X,Y (position)                */  25, 10,   // both placeholders, overwritten at runtime - see main_start()
   /* W,H (size)                    */  40, 12,
   /* paper/ink (window color)      */  0x70,   // white paper, black ink/border - matches VGMPLAY.WMF's CLR_WIN = WC_COLOR(WC_WHITE, WC_BLACK)
   /* -reserved-                    */  0,
@@ -80,20 +93,51 @@ const WC_TX_WINDOW win_xm =
   /* window text                   */  ""   // replaced by the dynamic "Status:" line, see xm_set_status()
 };
 
-const WC_TX_WINDOW win_about =
+// The actually-used, mutable instance - populated via memcpy from win_xm_tpl
+// (see main_start()). Left without an initializer here on purpose: it would
+// be silently ignored by this project's crt0.s anyway (see comment above),
+// and an explicit memcpy at point of use is clearer than relying on that.
+WC_TX_WINDOW win_xm;
+
+// win_about_tpl/win_about follow the exact same const-template + memcpy'd-
+// instance split as win_xm_tpl/win_xm above, for the same reason.
+const WC_TX_WINDOW win_about_tpl =
 {
   /* window with header and text   */  WC_WIND_HDR_TXT,
   /* cursor color mask             */  0,
-  /* X,Y (position)                */  22, 10,
-  /* W,H (size)                    */  36, 5,
-  /* paper/ink (window color)      */  0x4F,
+  /* X,Y (position)                */  22, 10,   // both placeholders, overwritten at runtime - see about(). Screen
+                                                  // width is NOT always 80: WC has three text modes - 90x36, 80x25,
+                                                  // 80x30 (user-confirmed) - so width depends on HEI same as height
+                                                  // does. (255,255 "auto-center" made the window not appear at all
+                                                  // on this WC build, see project memory - not retried here.)
+  /* W,H (size)                    */  36, 7,    // +1 row for the 2nd centered line, +1 more for the blank line
+                                                  // before the player name below
+  /* paper/ink (window color)      */  0x70,   // matches win_xm_tpl's own color (white paper, black ink) - was
+                                                  // 0x4F before, per explicit request to make About look the same
   /* -reserved-                    */  0,
   /* window restore buffer address */  0,
   /* separators                    */  0, 0,
   /* header text                   */  "\x0E" " About ",
   /* footer text                   */  "",
-  /* window text                   */  "\x0E\x0C\x01" "XM Player v0.1"
+  /* window text                   */  "\x0D" "\x0E" "XM Player v0.1" "\x0D" "\x0E" "by Alex Korochinskiy"
+                                        // Leading \x0D adds one blank row before the player name (purely cosmetic,
+                                        // per request) - see win_about_tpl's height above, bumped to make room.
+                                        // Root cause (read straight from WC's own firmware source - WCIF.ASM's
+                                        // TXTPR/CNTR/STSCN, not guessed): \x0E centers by scanning FORWARD through
+                                        // the text to measure the line's length (STSCN). That scan skips right
+                                        // over \x0C,YY (down-shift) without treating it as a line end - only a
+                                        // real \x0D or the string's own 0x00 terminate the scan. So with \x0C,01
+                                        // between the two lines (as this used to be), line 1's scan ran straight
+                                        // through the shift and hit line 2's OWN \x0E before reaching any real
+                                        // terminator - STSCN treats hitting a second \x0E mid-scan as a measurement
+                                        // failure and CNTR silently skips centering for it. Line 2 always worked
+                                        // because nothing follows it but the string's NUL. Using a real \x0D here
+                                        // gives line 1's scan a proper stopping point, fixing it - and \x0D moves
+                                        // to the next row exactly like \x0C,01 did (both land on Y+1 here), so this
+                                        // doesn't change vertical position at all.
 };
+
+WC_TX_WINDOW win_about;   // mutable instance - see win_xm's comment above
 
 void xm_set_status(const char *msg);   // defined below, used by error_*() before that point
 void xm_set_status_code(const char *msg, u8 code);   // ditto
@@ -168,12 +212,12 @@ bool play_xm()
   }
 
   esp_cmd(ESP_CMD_TRACK_INIT);
-  // 400 frames = 8s, comfortably past the firmware's 5s song-length
+  // 500 frames = 10s, comfortably past the firmware's 5s song-length
   // measurement cap (XM_MEASURE_MAX_US in tracker.cpp) - see esp_wait_busy()
   // in esp32.c for why this needs to be real-time-based, not an iteration
   // count (an uncalibrated guess here previously caused ESP_ERR_INV_XM_HANDLE
   // failures on heavier files that legitimately needed close to the full 5s).
-  esp_wait_busy(400);
+  esp_wait_busy(500);
 
   last_esp_status = esp_rd_reg8(ESP_REG_STATUS);
   if (last_esp_status != ESP_ST_READY)
@@ -221,8 +265,29 @@ void wait_frames(u8 n)
   }
 }
 
+// Screen width isn't fixed at 80 either - WC has three text modes: 90x36,
+// 80x25, 80x30 (user-confirmed), so width tracks HEI the same way height
+// does (there's no separate documented width system variable to read).
+// Matches demyanenko-d/VGMPLAY.WMF's own centering code (src_sdcc/main.c,
+// "scr_w = (scr_h >= 36) ? 90 : 80") - same three modes, same mapping.
+u8 wc_screen_width()
+{
+  return (*(u8*)_HEI >= 36) ? 90 : 80;
+}
+
+// Clamps to 0 instead of underflowing (u8 wraparound) if the window is ever
+// bigger than the screen - matches VGMPLAY.WMF's own centering code, same
+// guard.
+u8 wc_center(u8 screen_size, u8 win_size)
+{
+  return (screen_size > win_size) ? (screen_size - win_size) / 2 : 0;
+}
+
 void about()
 {
+  memcpy(&win_about, &win_about_tpl, sizeof(win_about));
+  win_about.x_pos = wc_center(wc_screen_width(), win_about.x_size);
+  win_about.y_pos = wc_center(*(u8*)_HEI, win_about.y_size);
   wc_prwow(&win_about);
   wait_esc_key();
   wc_rresb(&win_about);
@@ -262,7 +327,7 @@ void wait_for_manual_exit()
       halt
     __endasm;
 
-    if (wc_key_pgdn())
+    if (wc_key_pgdn() || wc_key_enter())
       unload_and_exit(WC_NEXT_FILE);
 
     if (wc_key_pgup())
@@ -602,8 +667,21 @@ void main_start()
   // deferred until after play_xm() succeeded, because opening a window
   // before esp32 activity used to corrupt the transfer - that was tied to
   // our old hand-rolled PRSRW/PRIAT wrappers, not to window timing itself,
-  // and no longer applies now that we're on the real vgm_wc_api library
+  // and no longer applies now that we're on the real wc_api library
   // (see project memory).
+  memcpy(&win_xm, &win_xm_tpl, sizeof(win_xm));
+  win_xm.x_pos = wc_center(wc_screen_width(), win_xm.x_size);
+  win_xm.y_pos = wc_center(*(u8*)_HEI, win_xm.y_size);
+
+  // GEDPL must run before ANY other WC API call - plugins/READ_ME.TXT is
+  // explicit that the screen can be in an arbitrary state on entry ("!при
+  // запуске плагина надо вызывать GEDPL... т.к. при входе в плагин может
+  // быть любой экран!"), so wc_key_wait_release() (see wc_api.c's comment -
+  // debounces the Enter/F3 that launched this plugin, so the main loop's
+  // wc_key_enter() check below doesn't immediately treat it as a fresh
+  // keypress) goes right after it, not before.
+  wc_gedpl();
+  wc_key_wait_release();
   wc_prwow(&win_xm);
   xm_draw_static_labels();
   xm_set_status("Loading, please wait...");
@@ -636,6 +714,7 @@ void main_start()
   frame_ctr = 0;
 
   // poll keys
+
   while (1)
   {
     __asm
@@ -648,7 +727,7 @@ void main_start()
       xm_update_info();
     }
 
-    if (wc_key_pgdn())   // PgDn - unload and go to next file
+    if (wc_key_pgdn() || wc_key_enter())   // PgDn or Enter - unload and go to next file
       unload_and_exit(WC_NEXT_FILE);
 
     if (wc_key_pgup())   // PgUp - unload and go to previous file
