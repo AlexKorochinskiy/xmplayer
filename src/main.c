@@ -153,6 +153,8 @@ bool esp_init()
   return true;
 }
 
+#include "xm_stream.c"
+
 // Returns false on ESP_ERR_OUT_OF_MEMORY (e.g. file too large for the esp32
 // to allocate) so the caller can show an error instead of silently failing.
 bool play_xm()
@@ -161,6 +163,12 @@ bool play_xm()
   esp_wait_busy(100);   // 2s - both should be near-instant
   esp_cmd(ESP_CMD_KILL_OBJECTS);
   esp_wait_busy(100);
+
+  if (file_ext == EXT_XM)
+  {
+    if (!load_xm_stream()) return false;
+    goto context_ready;
+  }
 
   u8 obj_type;
   switch (file_ext)
@@ -223,6 +231,7 @@ bool play_xm()
   if (last_esp_status != ESP_ST_READY)
     return false;
 
+context_ready:
   // Play just one loop instead of looping forever. TRACK_INIT resets the
   // limit back to 0 (infinite), so this must be (re)issued after every
   // TRACK_INIT/TRACK_RESET, not just once.

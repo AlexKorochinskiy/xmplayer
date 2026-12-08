@@ -14,6 +14,7 @@
 #define SPI_ESP_CS_OFF 0x03
 
 u8 esp_wait_busy(u16 max_frames);
+u8 esp_wait_stream(u8 wanted, u16 max_frames);
 
 void esp_cmd(u8 cmd)
 {
@@ -124,7 +125,7 @@ u8 esp_wait_not_busy(u16 max_frames)
   return 0;
 }
 
-void esp_send_dma(u16 a, u8 p, u16 l, u16 n)
+void esp_send_dma_raw(u16 a, u8 p, u16 l, u16 n)
 {
 
   TS_DMASADDRL = (u8)a;
@@ -142,7 +143,27 @@ void esp_send_dma(u16 a, u8 p, u16 l, u16 n)
   SPI_CTRL = SPI_ESP_CS_OFF;
 
   esp_wr_end();
-  esp_wait_not_busy(100);   // 2s - esp32 consuming one DMA'd chunk should be near-instant
+}
+
+void esp_send_dma(u16 a, u8 p, u16 l, u16 n)
+{
+  esp_send_dma_raw(a, p, l, n);
+  esp_wait_stream(ESP_ST_READY, 100); // DATA_M2S is not a completed RX callback.
+}
+
+// esp_cmd resets STATUS to IDLE. Do not require observing the transient BUSY:
+// a short command may finish between polls. After W_END, DATA_M2S is stale
+// until the RX callback has consumed the buffer, so it is not completion.
+u8 esp_wait_stream(u8 wanted, u16 max_frames)
+{
+  u16 start = *(u16*)_TMN;
+  u8 status;
+  do
+  {
+    status = esp_rd_reg8(ESP_REG_STATUS);
+    if (status == wanted || status >= 0x80) return status;
+  } while ((u16)(*(u16*)_TMN - start) < max_frames);
+  return ESP_ERR_INV_STATE;
 }
 
 void esp_rd_end()

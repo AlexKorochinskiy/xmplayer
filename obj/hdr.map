@@ -1,52 +1,0 @@
-ASxxxx Linker V05.50.4-SDLD,  page 1.
-Hexadecimal  [32-Bits]
-
-Area                                    Addr        Size        Decimal Bytes (Attributes)
---------------------------------        ----        ----        ------- ----- ------------
-.  .ABS.                            00000000    00000000 =           0. bytes (ABS,CON)
-
-         Value  Global                             Global Defined In Module
-         -----  --------------------------------   ------------------------
-     00000000  .__.ABS.                           wc_h
-     00000000  l__CABS                         
-     00000000  l__DABS                         
-     00000000  l__DATA                         
-     00000000  l__GSFINAL                      
-     00000000  l__GSINIT                       
-     00000000  l__HOME                         
-     00000000  l__INITIALIZED                  
-     00000000  l__INITIALIZER                  
-     00000000  s__CABS                         
-     00000000  s__DABS                         
-     00000200  l__CODE                         
-     00000200  s__CODE                         
-     00008000  s__DATA                         
-     00008000  s__GSFINAL                      
-     00008000  s__GSINIT                       
-     00008000  s__HOME                         
-     00008000  s__INITIALIZED                  
-     00008000  s__INITIALIZER                  
-
-ASxxxx Linker V05.50.4-SDLD,  page 2.
-Hexadecimal  [32-Bits]
-
-Area                                    Addr        Size        Decimal Bytes (Attributes)
---------------------------------        ----        ----        ------- ----- ------------
-_CODE                               00000200    00000200 =         512. bytes (REL,CON)
-
-         Value  Global                             Global Defined In Module
-         -----  --------------------------------   ------------------------
-ASxxxx Linker V05.50.4-SDLD,  page 3.
-
-Files Linked                              [ module(s) ]
-
-obj/hdr.rel                               [ wc_h ]
-
-ASxxxx Linker V05.50.4-SDLD,  page 4.
-
-User Base Address Definitions
-
-_CODE = 0x0200
-_DATA = 0x8000
-
-
