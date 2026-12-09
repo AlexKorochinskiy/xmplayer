@@ -103,8 +103,9 @@ fail:
 }
 
 // S3M contains absolute paragraph offsets. The ESP parser returns the next
-// requested byte offset; WC itself can only read forward, so keep the most
-// recently read sectors cached and skip forward sectors when necessary.
+// requested byte offset. Keep the most recently read sectors cached; when a
+// valid S3M layout points backwards, rewind WC's open-file stream and walk
+// forward again to the requested sector.
 bool load_s3m_stream()
 {
   u32 disk_pos = 0, cache_base = 0;
@@ -137,7 +138,13 @@ bool load_s3m_stream()
     if (!(offset >= cache_base && end <= cache_base + cache_size))
     {
       sector_base = offset & ~511UL;
-      if (sector_base < disk_pos) goto protocol_error;
+      if (sector_base < disk_pos)
+      {
+        wc_rewind_file();
+        disk_pos = 0;
+        cache_base = 0;
+        cache_size = 0;
+      }
       while (disk_pos < sector_base)
       {
         u32 gap = (sector_base - disk_pos) >> 9;

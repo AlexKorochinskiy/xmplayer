@@ -11,7 +11,7 @@ typedef uint32_t u32;
 static u8 fs_buf[FS_BUF_SIZE], page, last_esp_status, xm_handle;
 #define _PAGE2 (&page)
 static u32 filesize, disk, sent, size_reg, offset_reg;
-static int calls, breaks, failure, bad_offset, xmz_mode;
+static int calls, breaks, failure, bad_offset, xmz_mode, rewinds;
 static u8 handle_value;
 static u8 byte_at(u32 p) { return (u8)(p * 37 + p / 251); }
 static void wc_load512(u16 dest, u8 sectors)
@@ -21,6 +21,7 @@ static void wc_load512(u16 dest, u8 sectors)
   for (u32 i=0; i<(u32)sectors*512; ++i) fs_buf[i]=byte_at(disk+i);
   disk += sectors*512;
 }
+static void wc_rewind_file(void) { disk=0; ++rewinds; }
 static void esp_wr_reg32(u8 reg, u32 v)
 {
   if(reg==ESP_REG_DATA_SIZE) size_reg=v;
@@ -59,7 +60,7 @@ static void esp_send_dma_raw(u16 addr, u8 p, u16 len, u16 count)
 static void reset(u32 size)
 {
   filesize=size; disk=sent=size_reg=offset_reg=0;
-  calls=breaks=failure=bad_offset=xmz_mode=0; last_esp_status=0;
+  calls=breaks=failure=bad_offset=xmz_mode=rewinds=0; last_esp_status=0;
 }
 int main(void)
 {

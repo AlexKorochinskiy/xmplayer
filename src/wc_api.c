@@ -27,6 +27,16 @@
 void wc_prwow(void *win);
 void wc_rresb(void *win);
 u8   wc_load512(u16 dest, u8 blocks);
+
+// Reposition the currently open file to its beginning. S3M uses absolute
+// paragraph pointers which are not required to be monotonic.
+void wc_rewind_file(void) __naked
+{
+  __asm
+    ld a, #_GIPAGPL
+    jp _WCAPI
+  __endasm;
+}
 u8   wc_key_esc(void);
 u8   wc_key_pgup(void);
 u8   wc_key_pgdn(void);

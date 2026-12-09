@@ -96,6 +96,7 @@ class Board:
         c.pc=SYMS['_play_xm']; c.sp=0x7f00
         c.set_memory_block(c.sp,stop.to_bytes(2,'little'))
         c.set_breakpoint(stop); c.set_breakpoint(SYMS['_wc_load512'])
+        c.set_breakpoint(SYMS['_wc_rewind_file'])
         start=time.monotonic(); deadline=start+240
         while time.monotonic()<deadline:
             c.ticks_to_stop=20000; event=c.run()
@@ -106,6 +107,9 @@ class Board:
                 chunk=self.data[self.disk:self.disk+size].ljust(size,b'\0')
                 c.set_memory_block(c.hl,chunk); self.disk+=size
                 c.pc=int.from_bytes(c.memory[c.sp:c.sp+2],'little'); c.sp+=3
+            elif event&2 and c.pc==SYMS['_wc_rewind_file']:
+                self.disk=0
+                c.pc=int.from_bytes(c.memory[c.sp:c.sp+2],'little'); c.sp+=2
             elif event&2 and c.pc==stop:
                 return c.a, c.memory[SYMS['_last_esp_status']], c.memory[SYMS['_xm_handle']]
         raise TimeoutError(f'Z80 stuck pc={c.pc:04x}, disk={self.disk}')
