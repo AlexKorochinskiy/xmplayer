@@ -117,7 +117,7 @@ def main():
         proc=subprocess.Popen([str(WORK/'toolchains/qemu-esp/build-protocol/qemu-system-xtensa.exe'),
             '-M','esp32s3','-m','8M','-global','ssi_psram.is_octal=true',
             '-L',str(WORK/'toolchains/qemu-esp/pc-bios'),'-display','none','-monitor','none',
-            '-serial','stdio','-snapshot','-drive',f'file={WORK}/audius-async-esp-build/qemu-flash.bin,if=mtd,format=raw',
+            '-serial','stdio','-snapshot','-drive',f"file={os.environ.get('QEMU_FLASH',str(WORK/'audius-async-esp-build/qemu-flash.bin'))},if=mtd,format=raw",
             '-chardev',f'socket,id=uspi,host=127.0.0.1,port={port},server=on,wait=off,nodelay=on',
             '-global','driver=esp32s3.spi-hd,property=chardev,value=uspi'],env=env,stdout=log,stderr=log)
         try:
@@ -146,7 +146,8 @@ def main():
                     b=Board(s,data,ext); result,status,handle=b.run()
                     assert bool(result)==success,(name,result,status,b.disk,b.commands,list(s.read(0,16)))
                     if ext==0: assert 0xa0 not in b.commands and 0xe0 not in b.commands,b.commands
-                    else: assert 0xa0 in b.commands and 0xe0 in b.commands
+                    elif ext==1: assert 0xae in b.commands and 0xe0 not in b.commands,b.commands
+                    else: assert 0xad in b.commands and 0xe0 not in b.commands,b.commands
                     if success:
                         assert status==1,(name,status)
                         s.obj(0xa8,handle); s.wait(1)
@@ -170,7 +171,8 @@ def main():
                         after=int.from_bytes(s.read(0x2d,4),'little')
                         assert after>before,(name,before,after)
                         assert after<total,(name,'position was not reset after measurement',after,total)
-                        print(f'PASS {name}: bytes={len(data)} handle={handle} chunks={b.commands.count(0xab)} total={total} ({total/44100:.3f}s)',flush=True)
+                        stream_cmd=0xae if ext==1 else 0xad if ext==2 else 0xab
+                        print(f'PASS {name}: bytes={len(data)} handle={handle} chunks={b.commands.count(stream_cmd)} total={total} ({total/44100:.3f}s)',flush=True)
                     else:
                         assert 0xef in b.commands and status>=0x80
                         print(f'PASS {name}: rejected #{status:02x}, stream aborted',flush=True)

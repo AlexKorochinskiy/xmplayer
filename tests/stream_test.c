@@ -11,7 +11,7 @@ typedef uint32_t u32;
 static u8 fs_buf[FS_BUF_SIZE], page, last_esp_status, xm_handle;
 #define _PAGE2 (&page)
 static u32 filesize, disk, sent, size_reg, offset_reg;
-static int calls, breaks, failure, bad_offset;
+static int calls, breaks, failure, bad_offset, xmz_mode;
 static u8 handle_value;
 static u8 byte_at(u32 p) { return (u8)(p * 37 + p / 251); }
 static void wc_load512(u16 dest, u8 sectors)
@@ -29,7 +29,7 @@ static void esp_wr_reg32(u8 reg, u32 v)
 static void esp_cmd(u8 cmd)
 {
   if(cmd==ESP_CMD_BREAK) { ++breaks; return; }
-  assert(cmd==ESP_CMD_XM_STREAM_LOAD);
+  assert(cmd==(xmz_mode ? ESP_CMD_XMZ_STREAM_LOAD : ESP_CMD_XM_STREAM_LOAD));
   assert(offset_reg==(calls ? 0 : filesize));
   offset_reg=sent + (bad_offset ? 4 : 0);
   assert(size_reg && size_reg<=4096 && !(size_reg&3));
@@ -59,7 +59,7 @@ static void esp_send_dma_raw(u16 addr, u8 p, u16 len, u16 count)
 static void reset(u32 size)
 {
   filesize=size; disk=sent=size_reg=offset_reg=0;
-  calls=breaks=failure=bad_offset=0; last_esp_status=0;
+  calls=breaks=failure=bad_offset=xmz_mode=0; last_esp_status=0;
 }
 int main(void)
 {
@@ -74,5 +74,11 @@ int main(void)
   reset(8192); failure=1; assert(!load_xm_stream() && breaks==1 && sent==4096 && last_esp_status==ESP_ERR_OUT_OF_MEMORY);
   reset(8192); failure=2; assert(!load_xm_stream() && breaks==1 && last_esp_status==ESP_ERR_INV_XM);
   reset(8192); bad_offset=1; assert(!load_xm_stream() && breaks==1 && !sent);
-  puts("PASS: XM stream chunks, 5.2 MiB, padding, handles 0/255, errors and abort");
+  reset(513); xmz_mode=1; handle_value=255;
+  assert(load_xmz_stream() && sent==filesize && xm_handle==255 && calls==2 && !breaks);
+  reset(8192); xmz_mode=1; failure=1;
+  assert(!load_xmz_stream() && sent==4096 && breaks==1 && last_esp_status==ESP_ERR_OUT_OF_MEMORY);
+  reset(4); xmz_mode=1;
+  assert(!load_xmz_stream() && !calls && last_esp_status==ESP_ERR_INV_SIZE);
+  puts("PASS: XM/XMZ stream chunks, padding, handles 0/255, errors and abort/reset");
 }

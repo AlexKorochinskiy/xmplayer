@@ -170,11 +170,21 @@ bool play_xm()
     goto context_ready;
   }
 
+  if (file_ext == EXT_XMZ)
+  {
+    if (!load_xmz_stream()) return false;
+    goto context_ready;
+  }
+
+  if (file_ext == EXT_S3M)
+  {
+    if (!load_s3m_stream()) return false;
+    goto context_ready;
+  }
+
   u8 obj_type;
   switch (file_ext)
   {
-    case EXT_XMZ: obj_type = OBJ_TYPE_ZIP; break;
-    case EXT_S3M: obj_type = OBJ_TYPE_S3M; break;
     default:      obj_type = OBJ_TYPE_XM;  break;
   }
 
@@ -201,22 +211,6 @@ bool play_xm()
 
     offs += s;
     sz -= s;
-  }
-
-  if (file_ext == EXT_XMZ)
-  {
-    // ESP_CMD_UNZIP's contract (esp_spi_defs.h) is
-    // i: ESP_REG_OBJ_HANDLE, ESP_REG_DATA_SIZE, ESP_REG_OBJ_TYPE - the handle
-    // must be (re)written explicitly, it's not implied by the last created object.
-    esp_wr_reg8(ESP_REG_OBJ_HANDLE, xm_handle);
-    esp_wr_reg8(ESP_REG_OBJ_TYPE, OBJ_TYPE_XM);
-    esp_wr_reg32(ESP_REG_DATA_SIZE, filesize);
-    esp_cmd(ESP_CMD_UNZIP);
-    esp_wait_busy(250);   // 5s - decompression time scales with file size
-
-    last_esp_status = esp_rd_reg8(ESP_REG_STATUS);
-    if (last_esp_status != ESP_ST_READY)
-      return false;
   }
 
   esp_cmd(ESP_CMD_TRACK_INIT);
