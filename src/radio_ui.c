@@ -17,6 +17,7 @@ void radio_field(const char *text, u8 row)
 
 // Modal selection does not stop the ESP or update the covered main window.
 // Returns 255 on cancel; the highlighted row is not committed until Enter.
+#define STATION_HINT "Up/Down PgUp/PgDn Enter:Play Esc:Back"
 u8 radio_select()
 {
   u8 selected = radio_index, top, i, n, dirty = 1, result;
@@ -29,7 +30,9 @@ u8 radio_select()
   win_stations.hdr_txt = (u16 *)"\x0E Stations ";
   wc_key_wait_release();
   wc_prwow(&win_stations);
-  wc_prsrw(&win_stations, "Up/Down PgUp/PgDn Enter:Play Esc:Back", 13, 2, 35);
+  // Keep one footer row; derive the length so Esc:Back is never truncated.
+  wc_prsrw(&win_stations, STATION_HINT, 13,
+           (40 - (sizeof(STATION_HINT) - 1)) / 2, sizeof(STATION_HINT) - 1);
   while (1)
   {
     if (dirty)

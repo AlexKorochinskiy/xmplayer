@@ -518,6 +518,12 @@ def main():
     assert p.get('radio_index') == 0  # modal selection is not committed
     assert not p.s.urls
     assert p.events[-1] == ('close', SYMS['_win_stations'])
+    popup_draws = [d for d in p.draws if d[0] == SYMS['_win_stations']]
+    assert p.c.memory[SYMS['_win_stations']+4:SYMS['_win_stations']+6] == bytes([40,15])
+    hint = next(d for d in popup_draws if d[1] == 13)
+    assert hint[3] == b'Up/Down PgUp/PgDn Enter:Play Esc:Back'
+    assert abs(hint[2] - (40-hint[2]-len(hint[3]))) <= 1
+    assert not any(d[1] == 12 for d in popup_draws)  # no second hint row
     p.keys = ['pgdn', 'esc']
     assert p.call('radio_select') == 255
     assert not p.s.urls
