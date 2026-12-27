@@ -42,6 +42,28 @@ u8   wc_key_pgup(void);
 u8   wc_key_pgdn(void);
 u8   wc_key_space(void);
 u8   wc_key_enter(void);
+u8   wc_key_tab(void);
+u8   wc_key_up(void);
+u8   wc_key_down(void);
+u8   wc_kbscn(u8 mode);
+u8 wc_fentry(u16 name);
+void wc_gdir(void);
+void wc_gfile(void);
+void wc_tentry(u16 dest);
+u8 wc_stream_bc(u8 mode, u16 device) __naked
+{
+  mode; device;
+  __asm
+    push ix
+    ld b,d
+    ld c,e
+    ld d,a
+    ld a,#_STREAM
+    call _WCAPI
+    pop ix
+    ret
+  __endasm;
+}
 
 // Waits for all keys to be reported released from WC's own point of view -
 // called once at the top of main_start(), after wc_gedpl(). Needed because
@@ -78,10 +100,14 @@ u8 wc_prm_pl(u8 param_num);
 // library to borrow. Adjusted for sdcccall(1): a single u8 argument now
 // arrives directly in A (per their types.h's documented convention),
 // not on the stack.
+void spectrum_restore(void);
 void wc_exit(u8 rc) __naked
 {
   rc;  // to avoid SDCC warning
   __asm
+    push af
+    call _spectrum_restore
+    pop af
     ld sp, (_ret_sp)
     ret
   __endasm;

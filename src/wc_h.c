@@ -24,11 +24,13 @@ static const WC_HDR hdr =
   /* +64 Extensions          */   {
   /*                         */     {'X', 'M', ' '},
   /*                         */     {'X', 'M', 'Z'},
-  /*                         */     {'S', '3', 'M'}
+  /*                         */     {'S', '3', 'M'},
+  /*                         */     {'M', '3', 'U'},
+  /*                         */     {'P', 'L', 'S'}
   /*                         */   },
   /* +160 0x00               */   "",
   /* +161 Max file size      */   0xFFFFFFFF,
-  /* +165 Plugin name        */   "XM Player v0.1",
+  /* +165 Plugin name        */   "XM Player + Radio v0.2",
   /* +197 Starting condition */   SC_MENU,   // also run by extension
   /* +198 -reserved-         */   "",
   /* +260 INI parameters     */   {

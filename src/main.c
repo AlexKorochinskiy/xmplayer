@@ -27,8 +27,8 @@
 // did), and check against the real fill/sentinel value instead of 0.
 u8 state_esp = 0xFF;
 
-#define FS_BUF_SIZE 0x1000
-u8 fs_buf[FS_BUF_SIZE]; // at 0xAE00 (_PAGE2 to get page)
+#define FS_BUF_SIZE 2176
+u8 fs_buf[FS_BUF_SIZE]; // inside the plugin's 0x8000 page (_PAGE2 for DMA)
 
 u16 ret_sp;
 u32 filesize;
@@ -49,6 +49,8 @@ u8 xm_handle;
 // poll so a PLAYING->STOPPED transition (loop limit reached, track stopped
 // itself) can be told apart from a track that was simply never started.
 u8 last_track_status;
+u8 radio_mode, radio_index, radio_failed;
+extern u8 wifi_pending;
 
 // --- Extensions ---------------------------
 // file_ext is the matched entry's index into wc_h.c's ext[] table, so this
@@ -58,6 +60,8 @@ enum
   EXT_XM,
   EXT_XMZ,
   EXT_S3M,
+  EXT_M3U,
+  EXT_PLS,
 };
 
 // --- Windows ------------------------------
@@ -83,12 +87,12 @@ const WC_TX_WINDOW win_xm_tpl =
   /* window with header and text + shadow (0x80) */  WC_WIND_HDR_TXT | 0x80,
   /* cursor color mask             */  0,
   /* X,Y (position)                */  25, 10,   // both placeholders, overwritten at runtime - see main_start()
-  /* W,H (size)                    */  40, 12,
+  /* W,H (size)                    */  56, 23,
   /* paper/ink (window color)      */  0x70,   // white paper, black ink/border - matches VGMPLAY.WMF's CLR_WIN = WC_COLOR(WC_WHITE, WC_BLACK)
   /* -reserved-                    */  0,
   /* window restore buffer address */  0,
   /* separators                    */  0, 0,
-  /* header text                   */  "\x0E" " XM/XMZ/S3M Player v0.1 ",
+  /* header text                   */  "\x0E" " XM Player + Radio v0.2 ",
   /* footer text                   */  "",
   /* window text                   */  ""   // replaced by the dynamic "Status:" line, see xm_set_status()
 };
@@ -119,7 +123,7 @@ const WC_TX_WINDOW win_about_tpl =
   /* separators                    */  0, 0,
   /* header text                   */  "\x0E" " About ",
   /* footer text                   */  "",
-  /* window text                   */  "\x0D" "\x0E" "XM Player v0.1" "\x0D" "\x0E" "by Alex Korochinskiy"
+  /* window text                   */  "\x0D" "\x0E" "XM Player + Radio v0.2" "\x0D" "\x0E" "by Alex Korochinskiy"
                                         // Leading \x0D adds one blank row before the player name (purely cosmetic,
                                         // per request) - see win_about_tpl's height above, bumped to make room.
                                         // Root cause (read straight from WC's own firmware source - WCIF.ASM's
@@ -141,6 +145,7 @@ WC_TX_WINDOW win_about;   // mutable instance - see win_xm's comment above
 
 void xm_set_status(const char *msg);   // defined below, used by error_*() before that point
 void xm_set_status_code(const char *msg, u8 code);   // ditto
+void volume_apply(void);
 
 bool esp_init()
 {
@@ -159,6 +164,9 @@ bool esp_init()
 // to allocate) so the caller can show an error instead of silently failing.
 bool play_xm()
 {
+  // A radio left playing by Space must not mix with the next module.
+  esp_cmd(ESP_CMD_AUDIO_STOP);
+  esp_wait_stream(ESP_ST_READY, 100);
   esp_cmd(ESP_CMD_TRACK_STOP);
   esp_wait_busy(100);   // 2s - both should be near-instant
   esp_cmd(ESP_CMD_KILL_OBJECTS);
@@ -182,48 +190,10 @@ bool play_xm()
     goto context_ready;
   }
 
-  u8 obj_type;
-  switch (file_ext)
-  {
-    default:      obj_type = OBJ_TYPE_XM;  break;
-  }
-
-  xm_handle = esp_create_obj(filesize, obj_type);
-  last_esp_status = esp_rd_reg8(ESP_REG_STATUS);
-  if (last_esp_status != ESP_ST_READY)
-    return false;
-
-  u32 sz = filesize;
-  u32 offs = 0;
-
-  while (sz)
-  {
-    u32 s = min(sz, FS_BUF_SIZE);
-    u8 sec = (s + 511) >> 9;
-
-    wc_load512((u16)fs_buf, sec);
-
-    esp_wr_reg32(ESP_REG_DATA_SIZE, s);
-    esp_wr_reg32(ESP_REG_DATA_OFFSET, offs);
-    esp_cmd(ESP_CMD_WRITE_OBJECT);
-    esp_wait_status(ESP_ST_DATA_M2S, 100);   // 2s - near-instant state transition
-    esp_send_dma((u16)fs_buf, *(u8*)_PAGE2, 512, sec);
-
-    offs += s;
-    sz -= s;
-  }
-
-  esp_cmd(ESP_CMD_TRACK_INIT);
-  // 500 frames = 10s, comfortably past the firmware's 5s song-length
-  // measurement cap (XM_MEASURE_MAX_US in tracker.cpp) - see esp_wait_busy()
-  // in esp32.c for why this needs to be real-time-based, not an iteration
-  // count (an uncalibrated guess here previously caused ESP_ERR_INV_XM_HANDLE
-  // failures on heavier files that legitimately needed close to the full 5s).
-  esp_wait_busy(500);
-
-  last_esp_status = esp_rd_reg8(ESP_REG_STATUS);
-  if (last_esp_status != ESP_ST_READY)
-    return false;
+  // All supported modules use the incremental loaders above. A playlist
+  // or unknown extension must never fall through to the old object loader.
+  last_esp_status = ESP_ERR_INV_STATE;
+  return false;
 
 context_ready:
   // Play just one loop instead of looping forever. TRACK_INIT resets the
@@ -302,10 +272,17 @@ void about()
 // control back to WC with the given signal.
 void unload_and_exit(WC_EXIT_SIGNAL sig)
 {
+  if (wifi_pending) goto close_window;
+  if (radio_mode)
+  {
+    esp_cmd(ESP_CMD_AUDIO_STOP);
+    esp_wait_stream(ESP_ST_READY, 100);
+  }
   esp_cmd(ESP_CMD_TRACK_STOP);
   esp_wait_busy(100);   // 2s - both should be near-instant
   esp_cmd(ESP_CMD_KILL_OBJECTS);
   esp_wait_busy(100);
+close_window:
   wc_rresb(&win_xm);
   wc_exit(sig);
 }
@@ -415,6 +392,18 @@ void copy_file_name()
 // three hand-rolled attempts all corrupted esp32 file loading; retesting
 // with their library now that build.bat pins SDCC 4.6.0 + --sdcccall 1.
 #define ROW_FILE 2   // row 1 left blank - a gap below the header, was too cramped right against it
+// Shared grid for the 56-column window (including its border).
+#define BODY_X 4
+#define BODY_WIDTH 47
+#define VALUE_X 12
+#define PATTERN_X BODY_X
+#define PATTERN_VALUE_X (PATTERN_X + 9)
+#define PATTERN_ROW_X 23
+#define PATTERN_ROW_VALUE_X (PATTERN_ROW_X + 5)
+#define BPM_X 42
+#define BPM_VALUE_X (BPM_X + 4)
+#define TIME_VALUE_X VALUE_X
+#define TIME_TOTAL_X 21
 // Attribute byte for wc_prsrw_attr() is (paper<<4)|ink, 0=black..7=white
 // (confirmed on hardware via the old cyan "File:" caption, 0x45 = paper 4
 // green/ink 5 cyan). White paper (7) throughout to match win_xm's own base
@@ -434,22 +423,21 @@ void copy_file_name()
 // error is worth surfacing from there on (checked against ESP_REG_STATUS/
 // ESP_REG_TRACK_STATUS as those checks get added).
 #define ROW_STATUS 3
-#define STATUS_VALUE_X 9
-#define STATUS_VALUE_WIDTH 24
+#define STATUS_VALUE_X VALUE_X
+#define STATUS_VALUE_WIDTH (BODY_X + BODY_WIDTH - VALUE_X)
 
 static char status_buf[STATUS_VALUE_WIDTH];
 
-#define ROW_HINT 10   // one blank row after it, before the bottom border
+#define ROW_HINT 20
 #define HINT_TEXT "PgUp/PgDn:Track Esc:Stop Space:Leave"
 
 void xm_draw_static_labels()
 {
-  wc_prsrw(&win_xm, "File:", ROW_FILE, 1, 5);
-  wc_prsrw_attr(&win_xm, file_name, ROW_FILE, 7, strlen(file_name), ATTR_VALUE);
-  wc_prsrw(&win_xm, "Status:", ROW_STATUS, 1, 7);
-  // Centered: 38 usable columns (1..38) minus 36-char HINT_TEXT leaves a
-  // 1-column margin each side, so it starts at column 2.
-  wc_prsrw(&win_xm, HINT_TEXT, ROW_HINT, 2, sizeof(HINT_TEXT) - 1);
+  wc_prsrw(&win_xm, "File:", ROW_FILE, BODY_X, 5);
+  wc_prsrw_attr(&win_xm, file_name, ROW_FILE, VALUE_X, strlen(file_name), ATTR_VALUE);
+  wc_prsrw(&win_xm, "Status:", ROW_STATUS, BODY_X, 7);
+  wc_prsrw(&win_xm, HINT_TEXT, ROW_HINT, (56 - (sizeof(HINT_TEXT) - 1)) / 2, sizeof(HINT_TEXT) - 1);
+  if (radio_mode) wc_prsrw(&win_xm, "Tab:Stations", 21, 22, 12);
 }
 
 // msg must be in #8000-#BFFF (a string literal or a global/static buffer,
@@ -486,7 +474,7 @@ void xm_set_status_code(const char *msg, u8 code)
   static const char hexch[] = "0123456789ABCDEF";
   u8 i = 0;
 
-  while (msg[i] && i < sizeof(status_code_buf) - 7)
+  while (msg[i] && i < sizeof(status_code_buf) - 8)
   {
     status_code_buf[i] = msg[i];
     i++;
@@ -508,12 +496,9 @@ void xm_set_status_code(const char *msg, u8 code)
 #define ROW_STATS 4
 #define ROW_TIME  6
 #define ROW_BAR   8   // blank rows between each of these for spacing
-// Window content is 40 wide with a 1-char border each side (38 usable
-// columns, x=1..38) - BAR_X=4/BAR_WIDTH=32 gives a 3-column margin on
-// both sides (4-1=3 before, 38-(4+32-1)=3 after). Adjust if the actual
-// border turns out different on hardware.
-#define BAR_X     4
-#define BAR_WIDTH 32
+// Progress and spectrum share both edges, with row 9 left blank.
+#define BAR_X     BODY_X
+#define BAR_WIDTH BODY_WIDTH
 
 void put_hex2(char *dst, u8 val)
 {
@@ -572,12 +557,12 @@ void xm_draw_stats_labels()
 {
   u8 i;
 
-  wc_prsrw(&win_xm, "Pattern:#", ROW_STATS, 1, 9);
-  wc_prsrw(&win_xm, "  Row:#", ROW_STATS, 12, 7);
-  wc_prsrw(&win_xm, "  BPM:", ROW_STATS, 21, 6);
+  wc_prsrw(&win_xm, "Pattern:#", ROW_STATS, PATTERN_X, 9);
+  wc_prsrw(&win_xm, "Row:#", ROW_STATS, PATTERN_ROW_X, 5);
+  wc_prsrw(&win_xm, "BPM:", ROW_STATS, BPM_X, 4);
 
-  wc_prsrw(&win_xm, "Time:", ROW_TIME, 1, 5);
-  wc_prsrw(&win_xm, " / ", ROW_TIME, 12, 3);
+  wc_prsrw(&win_xm, "Time:", ROW_TIME, BODY_X, 5);
+  wc_prsrw(&win_xm, " / ", ROW_TIME, TIME_TOTAL_X-3, 3);
 
   for (i = 0; i < BAR_WIDTH; i++)
     barbuf[i] = ' ';
@@ -595,9 +580,9 @@ void draw_progress_bar(u32 samples, u32 total)
 
   if (total)
   {
-    filled = (u16)(((u32)samples * BAR_WIDTH) / total);
-    if (filled > BAR_WIDTH)
-      filled = BAR_WIDTH;
+    // Divide first: no 32-bit multiply overflow on long tracks, and no
+    // multiplication runtime in this 16K plugin. Rounding is <1 sample/cell.
+    filled = samples >= total ? BAR_WIDTH : samples / (total / BAR_WIDTH + 1);
   }
   else
     filled = 0;   // total length unknown (measurement timed out) - show empty
@@ -638,29 +623,33 @@ void xm_update_info()
     total_samples = esp_rd_reg32(ESP_REG_TRACK_TOTAL_SAMPLES);
 
   put_hex2(hexbuf, pattern);
-  wc_prsrw_attr(&win_xm, hexbuf, ROW_STATS, 10, 2, ATTR_VALUE);
+  wc_prsrw_attr(&win_xm, hexbuf, ROW_STATS, PATTERN_VALUE_X, 2, ATTR_VALUE);
 
   put_hex2(hexbuf, row);
-  wc_prsrw_attr(&win_xm, hexbuf, ROW_STATS, 19, 2, ATTR_VALUE);
+  wc_prsrw_attr(&win_xm, hexbuf, ROW_STATS, PATTERN_ROW_VALUE_X, 2, ATTR_VALUE);
 
   put_dec3(decbuf, bpm);
-  wc_prsrw_attr(&win_xm, decbuf, ROW_STATS, 27, 3, ATTR_VALUE);
+  wc_prsrw_attr(&win_xm, decbuf, ROW_STATS, BPM_VALUE_X, 3, ATTR_VALUE);
 
   put_time(timebuf, samples / 44100UL);
-  wc_prsrw_attr(&win_xm, timebuf, ROW_TIME, 7, 5, ATTR_VALUE);
+  wc_prsrw_attr(&win_xm, timebuf, ROW_TIME, TIME_VALUE_X, 5, ATTR_VALUE);
 
   put_time(timebuf, total_samples / 44100UL);
-  wc_prsrw_attr(&win_xm, timebuf, ROW_TIME, 15, 5, ATTR_VALUE);
+  wc_prsrw_attr(&win_xm, timebuf, ROW_TIME, TIME_TOTAL_X, 5, ATTR_VALUE);
 
   draw_progress_bar(samples, total_samples);
 
 }
+
+#include "playlist.c"
+#include "radio_ui.c"
 
 void main_start()
 {
   u8 frame_ctr;
 
   copy_file_name();
+  radio_mode = file_ext == EXT_M3U || file_ext == EXT_PLS;
 
   // Open the window before anything esp32-related runs, including the
   // detection check - errors go into "Status:" on this same window (see
@@ -700,6 +689,14 @@ void main_start()
 
   total_samples = 0;
 
+  spectrum_init();
+  volume_init();
+  if (radio_mode)
+  {
+    radio_main();
+    return;
+  }
+
   if (!play_xm())
   {
     if (last_esp_status == ESP_ERR_OUT_OF_MEMORY)
@@ -710,6 +707,7 @@ void main_start()
   }
 
   xm_set_status("Playing");
+  volume_apply();
   xm_draw_stats_labels();
   last_track_status = TRACK_OBJ_ST_PLAYING;
   xm_update_info();
@@ -724,6 +722,7 @@ void main_start()
       halt
     __endasm;
 
+    spectrum_update();
     if (++frame_ctr >= 10)   // ~5 updates/sec at 50Hz
     {
       frame_ctr = 0;
@@ -741,6 +740,7 @@ void main_start()
 
     if (wc_key_space())   // Space - leave the track playing, just exit
       leave_playing_and_exit();
+    volume_keys();
   }
 }
 
@@ -757,6 +757,8 @@ void main()
     ld (_filesize + 2), de
   __endasm;
 
+  vis_patched = 0;
+  wifi_pending = 0;
   switch (call_type)
   {
     case WC_CALL_EXT:

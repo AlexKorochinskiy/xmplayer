@@ -159,6 +159,29 @@ def main():
                         assert state==b'\x21\x01',(name,state)
                         total=int.from_bytes(s.read(0x36,4),'little')
                         assert total>0,(name,'missing total duration',total)
+                        if os.environ.get('TRACKER_VOLUME_TEST'):
+                            assert s.read(0x3b,1) == b'\0', (name,'new context must retain legacy gain')
+                            # Real plugin volume command, real ISR/queue/GET_INFO.
+                            from player_test import Player
+                            p = Player()
+                            p.s = s
+                            p.put('radio_mode',0)
+                            p.put('xm_handle',handle)
+                            for attenuation in (8,0,40,254,255,8):
+                                p.put('volume_atten',attenuation)
+                                p.call('volume_apply')
+                                assert p.get('volume_available'), (name,'A4 rejected')
+                                s.obj(0xa8,handle); s.wait(1)
+                                assert s.read(0x3b,1) == bytes([attenuation])
+                            # Existing A6 loop parameter register must not collide.
+                            s.wire(bytes([1,0x3a,0,1])); s.obj(0xa6,handle); s.wait(1)
+                            s.obj(0xa8,handle); s.wait(1)
+                            assert s.read(0x3b,1) == b'\x08'
+                            s.wire(bytes([1,0x3a,0,0])); s.obj(0xa6,handle); s.wait(1)
+                            s.obj(0xa4,255); s.wait(0x88)
+                            s.obj(0xa8,handle); s.wait(1)
+                            assert s.read(0x3b,1) == b'\x08'
+                            print(f'PASS {name}: tracker attenuation, legacy default and A6 isolation',flush=True)
                         if name in ('small unaligned','5.2 MiB','reload after large','legacy XMZ','legacy S3M'):
                             assert total==338688,(name,total,'expected 64 rows * 6 ticks * 882 samples')
                         references={
@@ -175,11 +198,49 @@ def main():
                         after=int.from_bytes(s.read(0x2d,4),'little')
                         assert after>before,(name,before,after)
                         assert after<total,(name,'position was not reset after measurement',after,total)
+                        # The same ESP snapshot used by XMPLAY's new analyzer;
+                        # the generated modules are silent, no remote media.
+                        s.command(0x9b); s.wait(1)
+                        time.sleep(.08)
+                        s.command(0x9b); s.wait(1)
+                        vis=s.read(0x10,20)
+                        assert vis[18]&1,(name,'missing spectrum snapshot',vis)
+                        assert all(v<=127 for v in vis[:18]),(name,vis)
                         stream_cmd=0xae if ext==1 else 0xad if ext==2 else 0xab
                         print(f'PASS {name}: bytes={len(data)} handle={handle} chunks={b.commands.count(stream_cmd)} total={total} ({total/44100:.3f}s)',flush=True)
                     else:
                         assert 0xef in b.commands and status>=0x80
                         print(f'PASS {name}: rejected #{status:02x}, stream aborted',flush=True)
+                if os.environ.get('RADIO_PROTOCOL_TEST'):
+                    # Exercise the linked radio uploader against the real
+                    # firmware, using a reserved non-resolving domain only.
+                    # This checks API compatibility, not live radio audio.
+                    # QEMU has no real AP: bypass only wifi_up, not URL DMA.
+                    from player_test import Player
+                    class RadioProtocolPlayer(Player):
+                        def stub(self, name):
+                            if name == '_wifi_test_connected':
+                                self.c.a = 1
+                                self.ret()
+                            else:
+                                super().stub(name)
+                    s.command(0xa2); s.wait(1)
+                    s.command(0xe4); s.wait(1)
+                    p=RadioProtocolPlayer(b'https://example.invalid/xmplayer-test')
+                    p.stubs[SYMS['_wifi_up']] = '_wifi_test_connected'
+                    p.c.set_breakpoint(SYMS['_wifi_up'])
+                    assert p.index()==1
+                    p.put('radio_index',0)
+                    p.s=s
+                    p.call('radio_start')
+                    assert p.get('radio_failed')==0, p.get('last_esp_status')
+                    s.command(0x97); s.wait(1)
+                    state=s.read(0x10,1)[0]
+                    assert state in (1,2,5), state
+                    s.command(0x96); s.wait(1)
+                    s.command(0x97); s.wait(1)
+                    assert s.read(0x10,1)==b'\0'
+                    print('PASS linked radio URL DMA/start/stop API (no live station)',flush=True)
         finally:
             proc.terminate()
             try: proc.wait(timeout=5)

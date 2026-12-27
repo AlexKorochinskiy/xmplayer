@@ -7,7 +7,7 @@
 typedef uint8_t u8;
 typedef uintptr_t u16; // Allow host pointers for the Z80 DMA address argument.
 typedef uint32_t u32;
-#define FS_BUF_SIZE 4096
+#define FS_BUF_SIZE 2176
 static u8 fs_buf[FS_BUF_SIZE], page, last_esp_status, xm_handle;
 #define _PAGE2 (&page)
 static u32 filesize, disk, sent, size_reg, offset_reg;
@@ -17,7 +17,7 @@ static u8 byte_at(u32 p) { return (u8)(p * 37 + p / 251); }
 static void wc_load512(u16 dest, u8 sectors)
 {
   assert(dest == (uintptr_t)fs_buf);
-  assert(sectors && sectors <= 8);
+  assert(sectors && sectors <= FS_BUF_SIZE / 512);
   for (u32 i=0; i<(u32)sectors*512; ++i) fs_buf[i]=byte_at(disk+i);
   disk += sectors*512;
 }
@@ -72,13 +72,13 @@ int main(void)
     assert(xm_handle==handle_value);
   }
   reset(0); assert(!load_xm_stream() && !calls && last_esp_status==ESP_ERR_INV_SIZE);
-  reset(8192); failure=1; assert(!load_xm_stream() && breaks==1 && sent==4096 && last_esp_status==ESP_ERR_OUT_OF_MEMORY);
+  reset(8192); failure=1; assert(!load_xm_stream() && breaks==1 && sent==(FS_BUF_SIZE/512)*512 && last_esp_status==ESP_ERR_OUT_OF_MEMORY);
   reset(8192); failure=2; assert(!load_xm_stream() && breaks==1 && last_esp_status==ESP_ERR_INV_XM);
   reset(8192); bad_offset=1; assert(!load_xm_stream() && breaks==1 && !sent);
   reset(513); xmz_mode=1; handle_value=255;
   assert(load_xmz_stream() && sent==filesize && xm_handle==255 && calls==2 && !breaks);
   reset(8192); xmz_mode=1; failure=1;
-  assert(!load_xmz_stream() && sent==4096 && breaks==1 && last_esp_status==ESP_ERR_OUT_OF_MEMORY);
+  assert(!load_xmz_stream() && sent==(FS_BUF_SIZE/512)*512 && breaks==1 && last_esp_status==ESP_ERR_OUT_OF_MEMORY);
   reset(4); xmz_mode=1;
   assert(!load_xmz_stream() && !calls && last_esp_status==ESP_ERR_INV_SIZE);
   puts("PASS: XM/XMZ stream chunks, padding, handles 0/255, errors and abort/reset");
