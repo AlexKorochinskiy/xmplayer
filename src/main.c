@@ -428,16 +428,20 @@ void copy_file_name()
 
 static char status_buf[STATUS_VALUE_WIDTH];
 
-#define ROW_HINT 20
+#define ROW_HINT 21
 #define HINT_TEXT "PgUp/PgDn:Track Esc:Stop Space:Leave"
+#define RADIO_HINT_TEXT HINT_TEXT " Tab:Stations"
 
 void xm_draw_static_labels()
 {
+  u8 hint_len;
   wc_prsrw(&win_xm, "File:", ROW_FILE, BODY_X, 5);
   wc_prsrw_attr(&win_xm, file_name, ROW_FILE, VALUE_X, strlen(file_name), ATTR_VALUE);
   wc_prsrw(&win_xm, "Status:", ROW_STATUS, BODY_X, 7);
-  wc_prsrw(&win_xm, HINT_TEXT, ROW_HINT, (56 - (sizeof(HINT_TEXT) - 1)) / 2, sizeof(HINT_TEXT) - 1);
-  if (radio_mode) wc_prsrw(&win_xm, "Tab:Stations", 21, 22, 12);
+  // Both modes share one bottom line; modules omit the radio-only suffix.
+  hint_len = sizeof(RADIO_HINT_TEXT) - 1;
+  if (!radio_mode) hint_len -= sizeof(" Tab:Stations") - 1;
+  wc_prsrw(&win_xm, RADIO_HINT_TEXT, ROW_HINT, (u8)(56 - hint_len) >> 1, hint_len);
 }
 
 // msg must be in #8000-#BFFF (a string literal or a global/static buffer,

@@ -406,9 +406,21 @@ def test_layout():
     assert all(len(at(row,4)) == 47 for row in range(10,14))
     assert len(at(16,7)) == 24 and len(at(16,31)) == 8 and len(at(16,39)) == 3
     assert len(at(16,44)) == 7  # dB ends at the spectrum's right edge
-    for row in (20,):
+    for row in (21,):
         d = next(d for d in draws if d[1] == row)
         assert abs(d[2] - (56 - d[2] - len(d[3]))) <= 1
+    assert not any(d[1] == 20 for d in draws)
+    for radio in (0,1):
+        p.put('radio_mode',radio)
+        before = len(draws)
+        p.call('xm_draw_static_labels')
+        hints = [d for d in draws[before:] if d[1] >= 20]
+        expected = b'PgUp/PgDn:Track Esc:Stop Space:Leave'
+        if radio: expected += b' Tab:Stations'
+        assert len(hints) == 1 and hints[0][1] == 21
+        assert hints[0][3] == expected and len(expected) <= 54
+        assert abs(hints[0][2] - (56-hints[0][2]-len(expected))) <= 1
+    p.put('radio_mode',0)
     # Guard all three practical screen sizes, with the same WC centering code.
     for height, width in ((25,80),(30,80),(36,90)):
         p.c.memory[0x600e] = height
