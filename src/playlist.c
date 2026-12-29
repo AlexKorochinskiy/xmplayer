@@ -43,7 +43,7 @@ void pl_display(char *dst, const char *s, u8 limit)
   u8 n = 0, c, d, utf = pl_utf8(s);
   // ESP clips metadata at 56 bytes, possibly inside a UTF-8 character.
   // Keep playlist encoding detection unchanged; replace that tail only in radio.
-  if (utf == 2 && limit != 52) utf = 0;
+  if (utf == 2 && limit == PL_TITLE - 1) utf = 0;
   while (*s && n < limit)
   {
     c = (u8)*s++;

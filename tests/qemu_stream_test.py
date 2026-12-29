@@ -85,8 +85,9 @@ class Board:
             if self.tx and self.tx[0]==2:
                 index=len(self.tx)-4
                 if index>=0 and self.readbuf is None:
-                    # Metadata returns up to 56 bytes in one register read.
-                    self.readbuf=self.s.read(self.tx[1],min(64,256-self.tx[1]))
+                    # Metadata needs 56 bytes, but the real register bank ends
+                    # at 0x3f; a speculative read must not cross that boundary.
+                    self.readbuf=self.s.read(self.tx[1],min(56,64-self.tx[1]))
                 self.tx.append(0)
                 return self.readbuf[index] if index>=0 else 0
             self.tx.append(0); return 0
@@ -242,6 +243,20 @@ def main():
                     s.command(0x97); s.wait(1)
                     assert s.read(0x10,1)==b'\0'
                     print('PASS linked radio URL DMA/start/stop API (no live station)',flush=True)
+                if os.environ.get('METADATA_PROTOCOL_TEST'):
+                    # Real ISR response to legacy and opt-in requests; no station
+                    # or protected audio is fetched. Empty CP866 still has bit 7.
+                    for param in (0, 1, 0x80, 0x81):
+                        s.command(0x99, bytes([param])); s.wait(1)
+                        assert s.read(2,1) == bytes([0x80 if param & 0x80 else 0])
+                    from player_test import Player
+                    p = Player()
+                    p.s = s
+                    p.put('radio_meta_seq',256,2)
+                    s.command(0x97); s.wait(1)
+                    p.call('radio_metadata')
+                    assert p.draws[-1][1:4] == (8,4,b'No track information'.ljust(47,b' '))
+                    print('PASS real metadata ISR: legacy/CP866 modes and linked Z80 client',flush=True)
         finally:
             proc.terminate()
             try: proc.wait(timeout=5)

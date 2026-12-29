@@ -32,6 +32,7 @@ class ESP:
         self.meta_seq = 0
         self.meta_title = b''
         self.meta_length = None
+        self.meta_cp866 = False
         self.flags = 8
 
     def wire(self, data):
@@ -72,9 +73,12 @@ class ESP:
                 self.regs[0x30] = self.meta_seq
                 self.regs[0x18:0x20] = struct.pack('<II', 44100, 441000)
             elif cmd == 0x99:
-                assert self.regs[2] == 1  # track title, not the station name
-                title = self.meta_title[:56]
-                self.regs[2] = len(title) if self.meta_length is None else self.meta_length
+                assert self.regs[2] == 0x81  # opt-in CP866 title; old ESP returns raw
+                title = self.meta_title
+                if self.meta_cp866:
+                    title = title.decode('utf-8').encode('cp866', errors='replace')
+                title = title[:56]
+                self.regs[2] = (len(title) | (0x80 if self.meta_cp866 else 0)) if self.meta_length is None else self.meta_length
                 self.regs[3:59] = title.ljust(56, b'\0')
             elif cmd == 0x9b:
                 self.regs[0x10:0x24] = self.vis
@@ -506,7 +510,8 @@ def test_radio_metadata():
 
     def expect(text):
         d = title_draws()[-1]
-        assert d[2:4] == (2, text.ljust(52, b' ')), d
+        assert d[2:4] == (4, text.ljust(47, b' ')), d
+        assert d[2] + len(d[3]) == 51  # Same edges as spectrum/progress.
 
     expect(b'No track information')
     p.call('radio_update')  # First metadata sequence can be zero.
@@ -520,7 +525,7 @@ def test_radio_metadata():
         (b'Test Artist - Test Track', b'Test Artist - Test Track'),
         (b'Short', b'Short'),
         (b'', b'No track information'),
-        (b'A'*100, b'A'*52),
+        (b'A'*100, b'A'*47),
         ('Исполнитель Ёж - Песня ёж'.encode(), 'Исполнитель Ёж - Песня ёж'.encode('cp866')),
         ('Исполнитель - Песня'.encode('cp1251'), 'Исполнитель - Песня'.encode('cp866')),
         (b'Bad\x01\x0eTitle\x7f', b'Bad  Title '),
@@ -555,7 +560,7 @@ def test_radio_metadata():
     p.s.meta_title = b'B'*56
     p.s.meta_length = 255
     p.call('radio_update')
-    expect(b'B'*52)
+    expect(b'B'*47)
     p.s.meta_length = None
     p.keys = ['down', 'enter']
     selected = p.call('radio_select')
@@ -586,6 +591,13 @@ def test_radio_metadata():
     p.call('radio_update')
     assert p.s.commands.count(0x99) == count
     assert any(b'Playing radio' in d[3] for d in p.draws)
+    p.s.fail_command = None
+    p.s.meta_cp866 = True
+    for title in ('Я'*60, 'Исполнитель - Длинное название тестовой композиции', 'Ёж ёж', ''):
+        p.s.meta_seq = (p.s.meta_seq + 1) & 255
+        p.s.meta_title = title.encode()
+        p.call('radio_update')
+        expect(title.encode('cp866')[:47] if title else b'No track information')
     print('PASS radio metadata: changes, empty/long/Unicode titles, sequence wrap, switch, legacy ESP')
 
 

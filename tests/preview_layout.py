@@ -26,7 +26,8 @@ elif radio:
     p.keys = ['space']
     p.call('radio_main')
     p.call('radio_start')
-    p.s.meta_title = 'Исполнитель - Название трека'.encode()
+    p.s.meta_cp866 = True
+    p.s.meta_title = 'Тестовый исполнитель - Длинное название композиции'.encode()
     p.call('radio_update')
     p.s.vis = bytes([80,96,90,85,75,62,55,65,59,65,50,44,56,61,40,30,92,98,1,1])
     p.call('spectrum_update')

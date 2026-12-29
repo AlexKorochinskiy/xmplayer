@@ -12,10 +12,10 @@ WC_TX_WINDOW win_stations;
 
 void radio_field(const char *text, u8 row)
 {
-  u8 i = 0, width = row == ROW_BAR ? 52 : 36;
+  u8 i = 0, width = row == ROW_BAR ? BODY_WIDTH : 36;
   while (*text && i < width) radio_text[i++] = *text++;
   while (i < width) radio_text[i++] = ' ';
-  wc_prsrw_attr(&win_xm, radio_text, row, row == ROW_BAR ? 2 : BODY_X, width, ATTR_VALUE);
+  wc_prsrw_attr(&win_xm, radio_text, row, BODY_X, width, ATTR_VALUE);
 }
 
 // Modal selection does not stop the ESP or update the covered main window.
@@ -131,18 +131,20 @@ void radio_start(void)
 
 void radio_metadata()
 {
-  u8 seq = esp_rd_reg8(ESP_REG_AUDIO_META_SEQ), len;
+  u8 seq = esp_rd_reg8(ESP_REG_AUDIO_META_SEQ), len, encoded;
   if (radio_meta_seq == seq) return;
   radio_meta_seq = seq;
-  esp_wr_reg8(ESP_REG_AUDIO_PARAM, 1);
+  esp_wr_reg8(ESP_REG_AUDIO_PARAM, 0x81); // Title, request CP866 before byte clipping.
   esp_cmd(ESP_CMD_AUDIO_GET_META);
   if (esp_wait_stream(ESP_ST_READY, 50) != ESP_ST_READY) return;
   len = esp_rd_reg8(ESP_REG_STRING_SIZE);
+  encoded = len & 0x80;
+  len &= 0x7f;
   if (len > 56) len = 56;
   esp_rd_regs(ESP_REG_STRING_DATA, pl_line, len);
   pl_line[len] = 0;
   // Playlist scratch is idle between selections; conversion can shrink in place.
-  pl_display(pl_line, pl_line, 52);
+  if (!encoded) pl_display(pl_line, pl_line, BODY_WIDTH); // Legacy ESP: raw UTF-8.
   radio_field(pl_line[0] ? pl_line : RADIO_NO_TITLE, ROW_BAR);
 }
 
