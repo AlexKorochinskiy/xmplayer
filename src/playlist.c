@@ -8,7 +8,7 @@ typedef char StationTableFits[(sizeof(Station) * PL_MAX <= 640) ? 1 : -1];
 #define stations ((Station *)fs_buf)
 #define pl_sector (fs_buf + 640)
 #define pl_line ((char *)fs_buf + 1152)
-u8 pl_count, pl_clipped, pl_bad, pl_long, pl_cancelled;
+u8 pl_count, pl_long, pl_cancelled;
 u32 pl_pos, pl_line_offset;
 char pl_pending[PL_TITLE];
 
@@ -27,17 +27,24 @@ u8 pl_utf8(const char *s)
     if (c < 0x80) continue;
     if (c < 0xC2 || c > 0xF4) return 0;
     n = c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
-    while (n--) if (((u8)*s++ & 0xC0) != 0x80) return 0;
+    while (n--)
+    {
+      if (!*s) return 2; // Valid UTF-8 prefix, cut inside its last character.
+      if (((u8)*s++ & 0xC0) != 0x80) return 0;
+    }
   }
   return 1;
 }
 
 // Display text is CP866. URLs are never converted. Strip controls so text
 // supplied by a playlist cannot invoke WC's embedded formatting commands.
-void pl_title(char *dst, const char *s)
+void pl_display(char *dst, const char *s, u8 limit)
 {
   u8 n = 0, c, d, utf = pl_utf8(s);
-  while (*s && n < PL_TITLE - 1)
+  // ESP clips metadata at 56 bytes, possibly inside a UTF-8 character.
+  // Keep playlist encoding detection unchanged; replace that tail only in radio.
+  if (utf == 2 && limit != 52) utf = 0;
+  while (*s && n < limit)
   {
     c = (u8)*s++;
     if (utf && c >= 0x80)
@@ -62,6 +69,8 @@ void pl_title(char *dst, const char *s)
   }
   dst[n] = 0;
 }
+
+#define pl_title(dst, s) pl_display(dst, s, PL_TITLE - 1)
 
 void pl_rewind()
 {
@@ -134,14 +143,14 @@ u8 pl_index(u8 pls)
   u32 pending = 0xFFFFFFFFUL;
   u16 id;
   u8 i, j, is_file;
-  pl_count = pl_clipped = pl_bad = pl_cancelled = 0;
+  pl_count = pl_cancelled = 0;
   pl_pending[0] = 0;
   pl_rewind();
   while (pl_read_line())
   {
     if (wc_key_esc()) { pl_cancelled = 1; return 0; }
     s = pl_text();
-    if (pl_long) { pl_bad = 1; pending = 0xFFFFFFFFUL; continue; }
+    if (pl_long) { pending = 0xFFFFFFFFUL; continue; }
     if (!*s) continue;
     if (!pls)
     {
@@ -151,8 +160,8 @@ u8 pl_index(u8 pls)
         continue;
       }
       if (*s == '#') continue;
-      if (!pl_url(s)) { pl_bad = 1; pending = 0xFFFFFFFFUL; continue; }
-      if (pl_count == PL_MAX) { pl_clipped = 1; continue; }
+      if (!pl_url(s)) { pending = 0xFFFFFFFFUL; continue; }
+      if (pl_count == PL_MAX) continue;
       i = pl_count++;
       stations[i].offset = pl_line_offset;
       stations[i].id = i + 1;
@@ -165,11 +174,11 @@ u8 pl_index(u8 pls)
       if (!is_file && !pl_prefix(s, "title")) continue;
       s += is_file ? 4 : 5;
       id = pl_key(&s);
-      if (!id) { pl_bad = 1; continue; }
+      if (!id) continue;
       for (i = 0; i < pl_count && stations[i].id != id; ++i);
       if (i == pl_count)
       {
-        if (pl_count == PL_MAX) { pl_clipped = 1; continue; }
+        if (pl_count == PL_MAX) continue;
         ++pl_count;
         stations[i].id = id;
         stations[i].offset = 0xFFFFFFFFUL;
@@ -177,7 +186,7 @@ u8 pl_index(u8 pls)
       }
       if (!is_file) stations[i].title_offset = pl_line_offset;
       else if (pl_url(s)) stations[i].offset = pl_line_offset;
-      else { stations[i].offset = 0xFFFFFFFFUL; pl_bad = 1; }
+      else stations[i].offset = 0xFFFFFFFFUL;
     }
   }
   // Drop title-only entries; order PLS by FileN, not physical line order.

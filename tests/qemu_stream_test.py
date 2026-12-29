@@ -85,7 +85,8 @@ class Board:
             if self.tx and self.tx[0]==2:
                 index=len(self.tx)-4
                 if index>=0 and self.readbuf is None:
-                    self.readbuf=self.s.read(self.tx[1],32)
+                    # Metadata returns up to 56 bytes in one register read.
+                    self.readbuf=self.s.read(self.tx[1],min(64,256-self.tx[1]))
                 self.tx.append(0)
                 return self.readbuf[index] if index>=0 else 0
             self.tx.append(0); return 0

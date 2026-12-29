@@ -426,7 +426,10 @@ void copy_file_name()
 #define STATUS_VALUE_X VALUE_X
 #define STATUS_VALUE_WIDTH (BODY_X + BODY_WIDTH - VALUE_X)
 
-static char status_buf[STATUS_VALUE_WIDTH];
+// WC copies text synchronously. These renderers never nest and need no
+// persistent text: share one page-local scratch buffer to stay within 16K.
+static char ui_text[52];
+#define status_buf ui_text
 
 #define ROW_HINT 21
 #define HINT_TEXT "PgUp/PgDn:Track Esc:Stop Space:Leave"
@@ -471,14 +474,15 @@ void xm_set_status(const char *msg)
 // Same as xm_set_status(), but appends " (0xXX)" with the raw esp status/
 // error code - for on-screen diagnostics, so a failure doesn't need a
 // hardware debugger to tell exactly which ESP_ST_*/ESP_ERR_* value it was.
-static char status_code_buf[24];
+// xm_set_status_attr also copies safely in place, then pads the same buffer.
+#define status_code_buf ui_text
 
 void xm_set_status_code(const char *msg, u8 code)
 {
   static const char hexch[] = "0123456789ABCDEF";
   u8 i = 0;
 
-  while (msg[i] && i < sizeof(status_code_buf) - 8)
+  while (msg[i] && i < 24 - 8)
   {
     status_code_buf[i] = msg[i];
     i++;
@@ -539,10 +543,10 @@ void put_time(char *dst, u32 sec)
 // both correctly in #8000-#BFFF) worked, while xm_update_info()'s hexbuf/
 // decbuf/timebuf (local variables, silently on WC's stack) corrupted the
 // screen. Made static (i.e. real globals in our own DATA segment) to fix.
-static char hexbuf[2];
-static char decbuf[3];
-static char timebuf[5];
-static char barbuf[BAR_WIDTH];
+#define hexbuf ui_text
+#define decbuf ui_text
+#define timebuf ui_text
+#define barbuf ui_text
 
 // Attribute plane offset for a character cell = (char_addr & 0x3FFF) | 0x0080
 // (same convention VGMPLAY.WMF's own progress bar uses on this same TS-Conf

@@ -11,7 +11,7 @@ from qemu_stream_test import Board, ROOT, SYMS
 
 # File-local DATA symbols are absent from the public linker map.
 DATA_BASE = int(re.search(r'([0-9A-F]{8})\s+s__DATA\b', (ROOT/'obj/out.map').read_text())[1],16)
-STATUS_CODE = DATA_BASE + int(re.search(r'_status_code_buf\s+([0-9A-F]{8})', (ROOT/'obj/out.sym').read_text())[1],16)
+STATUS_CODE = DATA_BASE + int(re.search(r'_ui_text\s+([0-9A-F]{8})', (ROOT/'obj/out.sym').read_text())[1],16)
 
 
 class ESP:
@@ -29,6 +29,10 @@ class ESP:
         self.credentials = {}
         self.stuck_connect = False
         self.volumes = []
+        self.meta_seq = 0
+        self.meta_title = b''
+        self.meta_length = None
+        self.flags = 8
 
     def wire(self, data):
         if data[0] == 1:
@@ -59,12 +63,19 @@ class ESP:
             elif cmd == 0x98:
                 self.urls.append(self.url)
                 self.state = 2
+                self.meta_title = b''
             elif cmd == 0x97:
                 self.regs[0x10:0x3a] = bytes(0x2a)
                 self.regs[0x10] = self.state
-                self.regs[0x13] = 8
+                self.regs[0x13] = self.flags
                 self.regs[0x2a] = self.error
+                self.regs[0x30] = self.meta_seq
                 self.regs[0x18:0x20] = struct.pack('<II', 44100, 441000)
+            elif cmd == 0x99:
+                assert self.regs[2] == 1  # track title, not the station name
+                title = self.meta_title[:56]
+                self.regs[2] = len(title) if self.meta_length is None else self.meta_length
+                self.regs[3:59] = title.ljust(56, b'\0')
             elif cmd == 0x9b:
                 self.regs[0x10:0x24] = self.vis
             elif cmd == 0xa8:
@@ -433,12 +444,12 @@ def test_layout():
         assert len(meter) == 35
         if level >= 120: assert meter == bytes([0xdb]*35)
         if level < 30: assert meter == b' '*35
-    # Formatting the longest error prefix must not write past its buffer.
+    # Error formatting stays capped at 23 chars; status pads the shared scratch.
     p.c.set_memory_block(SYMS['_fs_buf']+1152, b'Long error label exceeding buffer\0')
-    p.c.memory[STATUS_CODE+24] = 0x5a
+    p.c.memory[STATUS_CODE+52] = 0x5a
     p.call('xm_set_status_code', hl=SYMS['_fs_buf']+1152, stack=bytes([0x82]))
-    assert p.c.memory[STATUS_CODE+24] == 0x5a
-    assert b'(0x82)' in p.draws[-1][3]
+    assert p.c.memory[STATUS_CODE+52] == 0x5a
+    assert p.draws[-1][3].rstrip() == b'Long error label (0x82)'
     print('PASS full-window grid: labels, values, 47-cell progress/spectrum, wide L/R and centered hints')
 
 
@@ -483,7 +494,103 @@ def test_volume():
     print('PASS volume: row 19, +/- and arrows, 2dB steps, clamp/mute, per-context protocol, legacy fallback')
 
 
+def test_radio_metadata():
+    data = b'#EXTINF:-1,Station A\nhttps://example.invalid/a\n#EXTINF:-1,Station B\nhttps://example.invalid/b'
+    p = Player(data)
+    assert p.index() == 2
+    p.put('radio_index', 0)
+    p.call('radio_start')
+
+    def title_draws():
+        return [d for d in p.draws if d[0] == SYMS['_win_xm'] and d[1] == 8]
+
+    def expect(text):
+        d = title_draws()[-1]
+        assert d[2:4] == (2, text.ljust(52, b' ')), d
+
+    expect(b'No track information')
+    p.call('radio_update')  # First metadata sequence can be zero.
+    assert p.s.commands.count(0x99) == 1
+    expect(b'No track information')
+    for _ in range(3):
+        p.call('radio_update')
+    assert p.s.commands.count(0x99) == 1
+
+    samples = [
+        (b'Test Artist - Test Track', b'Test Artist - Test Track'),
+        (b'Short', b'Short'),
+        (b'', b'No track information'),
+        (b'A'*100, b'A'*52),
+        ('Исполнитель Ёж - Песня ёж'.encode(), 'Исполнитель Ёж - Песня ёж'.encode('cp866')),
+        ('Исполнитель - Песня'.encode('cp1251'), 'Исполнитель - Песня'.encode('cp866')),
+        (b'Bad\x01\x0eTitle\x7f', b'Bad  Title '),
+        (b'Before\0After', b'Before'),
+        ('Artist - 😀'.encode(), b'Artist - ?'),
+        # The ESP register limit clips inside UTF-8; preserve the whole prefix.
+        (('Я'*26 + ' - Я').encode(), ('Я'*26 + ' - ?').encode('cp866')),
+        (('Я'*26 + ' - 😀').encode(), ('Я'*26 + ' - ?').encode('cp866')),
+    ]
+    for raw, visible in samples:
+        p.s.meta_seq = (p.s.meta_seq + 1) & 255
+        p.s.meta_title = raw
+        before = len(title_draws())
+        p.call('radio_update')
+        assert len(title_draws()) == before + 1
+        expect(visible)
+        # Spectrum/volume use the same transient UI buffer, not retained text.
+        p.call('spectrum_init')
+        p.call('spectrum_update')
+        p.call('volume_draw')
+        p.call('radio_update')
+        assert len(title_draws()) == before + 1
+
+    for seq in (255, 0):
+        p.s.meta_seq = seq
+        p.s.meta_title = f'Sequence {seq}'.encode()
+        p.call('radio_update')
+        expect(p.s.meta_title)
+
+    # Defensive register-length clamp and no stale tail after switching.
+    p.s.meta_seq = 1
+    p.s.meta_title = b'B'*56
+    p.s.meta_length = 255
+    p.call('radio_update')
+    expect(b'B'*52)
+    p.s.meta_length = None
+    p.keys = ['down', 'enter']
+    selected = p.call('radio_select')
+    assert selected == 1
+    p.put('radio_index', selected)
+    p.call('radio_start')
+    expect(b'No track information')
+    assert p.s.urls[-1] == b'https://example.invalid/b'
+    assert p.title(0) == b'Station A' and p.title(1) == b'Station B'
+    p.s.meta_title = b'New station title'
+    p.s.flags = 8 | 16
+    count = p.s.commands.count(0x99)
+    p.call('radio_update')
+    assert p.s.commands.count(0x99) == count  # connecting: no previous session title
+    p.s.flags, p.s.state = 8, 1
+    p.call('radio_update')
+    assert p.s.commands.count(0x99) == count  # buffering: wait for playing
+    p.s.state = 2
+    p.call('radio_update')
+    expect(b'New station title')  # unchanged seq still fetched after restart
+
+    p.call('radio_start')
+    p.s.fail_command = 0x99
+    p.call('radio_update')
+    expect(b'No track information')
+    assert p.get('radio_failed') == 0 and p.s.state == 2
+    count = p.s.commands.count(0x99)
+    p.call('radio_update')
+    assert p.s.commands.count(0x99) == count
+    assert any(b'Playing radio' in d[3] for d in p.draws)
+    print('PASS radio metadata: changes, empty/long/Unicode titles, sequence wrap, switch, legacy ESP')
+
+
 def main():
+    test_radio_metadata()
     test_wifi()
     test_layout()
     test_volume()
@@ -504,7 +611,7 @@ def main():
         assert p.index() == 1
         assert p.url(0) == b'https://example.invalid/' + b'x'*900
     p = Player(b'https://example.invalid/' + b'x'*1100 + b'\nhttps://example.invalid/good')
-    assert p.index() == 1 and p.get('pl_bad')
+    assert p.index() == 1
     assert p.url(0).endswith(b'/good')
     assert Player(b'').index() == 0
     assert Player(b'local.mp3\nftp://example.invalid/a\n#comment\n').index() == 0
@@ -520,7 +627,7 @@ def main():
     p = Player(b'#EXTINF:-1,Bad\x01\x0eTitle\nhttp://example.invalid/a')
     assert p.index() == 1 and p.title(0) == b'Bad  Title'
     p = Player(b'\n'.join(f'https://example.invalid/{i}'.encode() for i in range(70)))
-    assert p.index() == 64 and p.get('pl_clipped')
+    assert p.index() == 64
     print('PASS linked Z80 playlist parsing, Unicode, boundaries and limits')
 
     p.put('radio_index', 0)
@@ -601,6 +708,16 @@ def main():
         assert p.exited == 0 and not p.keys
         assert p.s.state == (2 if exit_key == 'space' else 0)
     print('PASS full radio loop: choose, reopen list, switch, Space/Esc semantics')
+
+    for pls, data in ((False, b'#EXTINF:-1,Only station\nhttps://example.invalid/only'),
+                      (True, b'[playlist]\nFile1=https://example.invalid/only\nTitle1=Only station')):
+        p = Player(data, pls)
+        p.keys = ['tab', 'tab', 'space']
+        p.call('radio_main')
+        assert p.s.urls == [b'https://example.invalid/only']
+        assert SYMS['_win_stations'] not in p.windows
+        assert p.s.state == 2 and p.exited == 0 and not p.keys
+    print('PASS single-station M3U/PLS autoplay: no chooser, Tab does not reopen/restart')
 
 
 if __name__ == '__main__':

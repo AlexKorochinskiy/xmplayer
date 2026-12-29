@@ -16,7 +16,7 @@ REM Keep prior build outputs; tools overwrite their own generated files.
 sdasz80 -o obj/crt0.rel src/crt0.s
 if errorlevel 1 exit /b 1
 
-sdcc -Isrc -I../zx-evo-master/pentevo/sdk/ft812sdk/lib/sdk -I../zifi32--esp32-/src/main -mz80 --sdcccall 1 --std-sdcc11 --opt-code-size --no-std-crt0 obj/crt0.rel --code-loc 0x8003 --data-loc 0xB480 src/main.c wc_api.lib -o obj/out.hex
+sdcc -Isrc -I../zx-evo-master/pentevo/sdk/ft812sdk/lib/sdk -I../zifi32--esp32-/src/main -mz80 --sdcccall 1 --std-sdcc11 --opt-code-size --no-std-crt0 obj/crt0.rel --code-loc 0x8003 --data-loc 0xB520 src/main.c wc_api.lib -o obj/out.hex
 if errorlevel 1 exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/check-layout.ps1
 if errorlevel 1 exit /b 1
@@ -30,7 +30,7 @@ REM A WC plugin page is exactly 16KB = 32 512-byte blocks (WALK in WCVW.ASM
 REM loads N_BLK0 blocks straight off disk into the #C000-#FFFF window as
 REM one contiguous chunk - anything past 32 blocks overflows that window).
 REM This is what broke ftview's [PLUGINS] autoload (33 blocks needed, only
-REM 32 available). Radio uses more CODE; DATA now starts at 0xB480.
+REM 32 available). Radio uses more CODE; DATA now starts at 0xB520.
 REM check-layout.ps1 rejects overlapping sections as well as page overflow.
 if %sz% GTR 32 (
   echo ERROR: build needs %sz% x 512-byte blocks, but a single WC plugin page holds only 32 - shrink the code or lower --data-loc's headroom above it.

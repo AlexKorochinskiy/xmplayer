@@ -1,18 +1,21 @@
 // Only uses the existing ESP audio API. No fetching/decoding on the Z80.
 u8 radio_active;
 u8 radio_attempt;
+u16 radio_meta_seq;
 WC_TX_WINDOW win_stations;
-char radio_text[38];
+// Progress-bar text is unused in radio mode; share its display scratch space.
+#define radio_text barbuf
+#define RADIO_NO_TITLE "No track information"
 #include "wifi.c"
 #include "spectrum.c"
 #include "volume.c"
 
 void radio_field(const char *text, u8 row)
 {
-  u8 i = 0;
-  while (*text && i < 36) radio_text[i++] = *text++;
-  while (i < 36) radio_text[i++] = ' ';
-  wc_prsrw_attr(&win_xm, radio_text, row, BODY_X, 36, ATTR_VALUE);
+  u8 i = 0, width = row == ROW_BAR ? 52 : 36;
+  while (*text && i < width) radio_text[i++] = *text++;
+  while (i < width) radio_text[i++] = ' ';
+  wc_prsrw_attr(&win_xm, radio_text, row, row == ROW_BAR ? 2 : BODY_X, width, ATTR_VALUE);
 }
 
 // Modal selection does not stop the ESP or update the covered main window.
@@ -84,6 +87,8 @@ void radio_open()
   u16 len, wire;
   radio_failed = 1;
   radio_active = 255;
+  radio_meta_seq = 256; // Force the first read, including sequence zero.
+  radio_field(RADIO_NO_TITLE, ROW_BAR);
   if (!wifi_up()) return;
   esp_cmd(ESP_CMD_AUDIO_STOP);
   esp_wait_stream(ESP_ST_READY, 100);
@@ -124,6 +129,23 @@ void radio_start(void)
   radio_open();
 }
 
+void radio_metadata()
+{
+  u8 seq = esp_rd_reg8(ESP_REG_AUDIO_META_SEQ), len;
+  if (radio_meta_seq == seq) return;
+  radio_meta_seq = seq;
+  esp_wr_reg8(ESP_REG_AUDIO_PARAM, 1);
+  esp_cmd(ESP_CMD_AUDIO_GET_META);
+  if (esp_wait_stream(ESP_ST_READY, 50) != ESP_ST_READY) return;
+  len = esp_rd_reg8(ESP_REG_STRING_SIZE);
+  if (len > 56) len = 56;
+  esp_rd_regs(ESP_REG_STRING_DATA, pl_line, len);
+  pl_line[len] = 0;
+  // Playlist scratch is idle between selections; conversion can shrink in place.
+  pl_display(pl_line, pl_line, 52);
+  radio_field(pl_line[0] ? pl_line : RADIO_NO_TITLE, ROW_BAR);
+}
+
 void radio_update()
 {
   u8 state, flags, error;
@@ -158,6 +180,7 @@ void radio_update()
                      state == AUDIO_ST_IDLE ? "Stopped" : "Playing radio");
   put_time(timebuf, rate ? played / rate : 0);
   wc_prsrw_attr(&win_xm, timebuf, ROW_TIME, TIME_VALUE_X, 5, ATTR_VALUE);
+  if (state == AUDIO_ST_PLAY && !(flags & AUDIO_FLAG_CONNECTING)) radio_metadata();
 }
 
 void radio_main()
@@ -181,10 +204,9 @@ void radio_main()
   }
   wc_prsrw(&win_xm, "Time:", ROW_TIME, BODY_X, 5);
   wc_prsrw_attr(&win_xm, "00:00", ROW_TIME, TIME_VALUE_X, 5, ATTR_VALUE);
-  radio_field(pl_clipped ? "First 64 stations (list limit)" :
-              pl_bad ? "Some unsupported entries skipped" : "Internet radio / HTTP(S)", ROW_BAR);
-  // Show the list first, so opening a playlist need not start its first URL.
-  selected = radio_select();
+  radio_field(RADIO_NO_TITLE, ROW_BAR);
+  // A single station needs no chooser; multiple stations remain explicit.
+  selected = pl_count == 1 ? 0 : radio_select();
   if (selected != 255) { radio_index = selected; radio_start(); }
   else xm_set_status("Choose station: Tab");
   while (1)
@@ -193,7 +215,7 @@ void radio_main()
     wifi_idle();
     spectrum_update();
     if (++frame >= 10) { frame = 0; radio_update(); }
-    if (wc_key_tab())
+    if (wc_key_tab() && pl_count > 1)
     {
       selected = radio_select();
       if (selected != 255) { radio_index = selected; radio_start(); }

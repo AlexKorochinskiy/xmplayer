@@ -7,7 +7,7 @@ u8 vis_available, vis_patched, vis_frame;
 u8 vis_raw[20], vis_level[16], vis_peak[16], vis_hold[16];
 u8 vis_meter[2], vis_meter_peak[2], vis_meter_hold[2];
 u8 vis_font_save[40];
-char vis_buf[48];
+#define vis_buf ui_text
 const u8 vis_glyphs[40] = {
   0,0,0,0,255,0,255,0, 255,0,255,0,255,0,255,0,
   255,255,0,0,0,0,0,0, 0,0,0,0,255,255,0,0,
