@@ -119,9 +119,21 @@ class Player(Board):
         self.ini_read_status = 0
         self.tick = 0
         self.page3 = 7
+        self.c.memory[0x6003] = 7
         self.pages = {1: bytearray((i*37+1)&255 for i in range(16384)), 7: bytearray(16384)}
+        self.pages[8] = bytearray((ROOT/'obj/volume.bin').read_bytes().ljust(16384,b'\xff'))
+        self.wmf = bytearray((ROOT/'XMPLAY.WMF').read_bytes())
+        self.wmf_pos = 0
+        self.wmf_writes = 0
+        self.wmf_readonly = False
+        self.wmf_write_error = 0
+        self.wmf_read_error = 0
+        self.wmf_verify_corrupt = False
+        self.wc_dir_missing = False
+        self.remap_file_calls = False
         self.original_font = bytes(self.pages[1][8:48])
         self.put('wifi_pending', 0)
+        self.put('volume_dirty', 0)
         self.put('radio_mode', 1)
         self.put('volume_available', 1)
         self.put('volume_atten', 8)
@@ -130,6 +142,7 @@ class Player(Board):
         for name in SYMS:
             if name.startswith('_wc_') and name not in ('_wc_screen_width', '_wc_center'):
                 self.stubs[SYMS[name]] = name
+        self.stubs[0x6006] = '_wc_raw_api'
         self.c.memory[0x600e] = 25
         self.c.set_memory_block(SYMS['_win_xm'], self.c.memory[SYMS['_win_xm_tpl']:SYMS['_win_xm_tpl']+18])
         for address in self.stubs:
@@ -168,9 +181,38 @@ class Player(Board):
     def stub(self, name):
         c = self.c
         self.trace.append((name, c.sp, tuple(self.keys)))
-        if name == '_wc_load512':
+        if self.remap_file_calls and name in ('_wc_stream_bc','_wc_fentry','_wc_tentry','_wc_gfile','_wc_load512'):
+            # Filesystem calls are allowed to remap C000. The settings overlay
+            # must run at fs_buf, not execute directly in that pageable window.
+            self.output(0x13af,9)
+            c.memory[0x6003] = 9
+        if name == '_wc_raw_api':
+            if c.a == 0:  # MNGC_PL; the overlay source is plugin-relative page 1.
+                assert c._Z80State__alt_af[1] == 1
+                self.output(0x13af,8)
+                c.memory[0x6003] = 8
+                self.ret()
+            elif c.a == 0x31:
+                assert self.stream == 0xfd and c.b == 1 and self.wmf_pos == 0
+                assert c.hl == SYMS['_fs_buf']+1152
+                if not self.wmf_write_error:
+                    self.wmf[:512] = bytes(c.memory[c.hl:c.hl+512])
+                    self.wmf_pos = 512
+                    self.wmf_writes += 1
+                c.a = self.wmf_write_error
+                self.ret()
+            else:
+                raise AssertionError(('raw WC API',c.a))
+        elif name == '_wc_load512':
             size = c.memory[c.sp+2] * 512
-            if self.stream == 1:
+            if self.stream == 0xfd:
+                assert size == 512 and c.hl in (SYMS['_fs_buf']+1152,SYMS['_fs_buf']+1664)
+                data = bytearray(self.wmf[self.wmf_pos:self.wmf_pos+512])
+                if self.wmf_verify_corrupt and self.wmf_writes: data[0] ^= 1
+                c.set_memory_block(c.hl,data)
+                self.wmf_pos += 512
+                c.a = self.wmf_read_error
+            elif self.stream == 1:
                 assert c.hl == SYMS['_fs_buf'] + 1152 and size in (512,1024)
                 c.set_memory_block(c.hl, self.ini[self.ini_disk:self.ini_disk+size].ljust(size,b'\0'))
                 self.ini_disk += size
@@ -184,21 +226,31 @@ class Player(Board):
             self.stream_calls.append((c.a,c.de))
             if c.a == 0xfe: self.stream = 0
             elif c.a in (0,1): self.stream = c.a
+            elif c.a == 0xfd: self.stream = c.a
             # MD20 L6011_209 -> CORE32 GLSTCAT only copies the directory
             # cluster. It leaves A=0xFF, NOT a success/failure status.
-            c.a = 0xff if c.a == 0xff else int(self.sd_missing and c.de == 0)
+            c.a = (2 if self.wc_dir_missing else 0) if c.a == 0xfd else 0xff if c.a == 0xff else int(self.sd_missing and c.de == 0)
             self.ret()
         elif name == '_wc_fentry':
-            assert self.stream == 1
             name = self.string(c.hl+1)
-            assert name in (b'ZIFI',b'ZIFI.INI')
-            c.a = int(not self.dir_missing if name == b'ZIFI' else self.ini is not None)
+            if self.stream == 0xfd:
+                assert name == b'XMPLAY.WMF'
+                c.a = int(self.wmf is not None)
+            else:
+                assert self.stream == 1 and name in (b'ZIFI',b'ZIFI.INI')
+                c.a = int(not self.dir_missing if name == b'ZIFI' else self.ini is not None)
             self.ret()
         elif name == '_wc_tentry':
-            c.set_memory_block(c.hl, bytes(28)+struct.pack('<I',len(self.ini)))
+            if self.stream == 0xfd:
+                e = bytearray(32)
+                e[11] = int(self.wmf_readonly)
+                c.set_memory_block(c.hl,e)
+            else:
+                c.set_memory_block(c.hl, bytes(28)+struct.pack('<I',len(self.ini)))
             self.ret()
         elif name in ('_wc_gfile','_wc_gdir'):
             self.ini_disk = 0
+            if self.stream == 0xfd: self.wmf_pos = 0
             self.ret()
         elif name == '_wc_rewind_file':
             self.disk = 0
@@ -608,8 +660,8 @@ def main():
     test_volume()
     wmf=(ROOT/'XMPLAY.WMF').read_bytes()
     assert wmf[16:32] == b'WildCommanderMDL'
-    assert wmf[34:37] == bytes([1,0,0]) and 0 < wmf[37] <= 32
-    assert len(wmf) == 512 + wmf[37]*512 and wmf[512] == 0xc3
+    assert wmf[34:40] == bytes([2,0,0,32,1,3])
+    assert len(wmf) == 512 + (wmf[37]+wmf[39])*512 and wmf[512] == 0xc3
     assert wmf[64:79] == b'XM XMZS3MM3UPLS'
     data = (b'\xef\xbb\xbf#EXTM3U\r\n#EXTINF:-1,First\r\nhttps://example.invalid/a\r\n'
             b'#EXTINF:0,Second\nhttp://example.invalid/b')

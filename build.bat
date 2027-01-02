@@ -51,5 +51,7 @@ if errorlevel 1 exit /b 1
 if exist obj/hdr.hex hex2bin obj/hdr.hex >nul
 if errorlevel 1 exit /b 1
 
-copy /b obj\hdr.bin + obj\out.bin xmplay.wmf >nul
+python tests/build-volume-overlay.py
+if errorlevel 1 exit /b 1
+copy /b obj\hdr.bin + obj\out.bin + obj\volume.bin xmplay.wmf >nul
 if errorlevel 1 exit /b 1

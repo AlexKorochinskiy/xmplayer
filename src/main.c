@@ -146,6 +146,7 @@ WC_TX_WINDOW win_about;   // mutable instance - see win_xm's comment above
 void xm_set_status(const char *msg);   // defined below, used by error_*() before that point
 void xm_set_status_code(const char *msg, u8 code);   // ditto
 void volume_apply(void);
+void volume_finish(void);
 
 bool esp_init()
 {
@@ -283,6 +284,7 @@ void unload_and_exit(WC_EXIT_SIGNAL sig)
   esp_cmd(ESP_CMD_KILL_OBJECTS);
   esp_wait_busy(100);
 close_window:
+  volume_finish();
   wc_rresb(&win_xm);
   wc_exit(sig);
 }
@@ -291,6 +293,7 @@ close_window:
 // its own after the plugin exits, only our window/UI goes away.
 void leave_playing_and_exit()
 {
+  volume_finish();
   wc_rresb(&win_xm);
   wc_exit(WC_EXIT);
 }
@@ -767,6 +770,7 @@ void main()
 
   vis_patched = 0;
   wifi_pending = 0;
+  volume_dirty = 0;
   switch (call_type)
   {
     case WC_CALL_EXT:

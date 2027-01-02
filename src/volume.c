@@ -1,7 +1,46 @@
-// Persistent while WC retains this plugin page. crt0 deliberately skips BSS
-// initialization; the initial page fill is FF, outside the 0..FE range.
-u8 volume_atten = 0xFF;
+u8 volume_atten;
 u8 volume_available;
+u8 volume_dirty;
+
+// Copy the small settings overlay from plugin page 1 into the idle upload
+// buffer. WC may remap C000 during file calls, so execute it in page 2.
+// Only called before playback starts or after the playback UI loop ends.
+u8 volume_io(u8 save) __naked
+{
+  save;
+  __asm
+    push ix
+    push af
+    ld bc,#0x13af
+    in a,(c)
+    push af
+    ld a,#1
+    ex af,af
+    ld a,#0
+    call #0x6006
+    ld hl,#0xc000
+    ld de,#_fs_buf
+    ld bc,#1152
+    ldir
+    pop de
+    pop af
+    push de
+    call _fs_buf
+    ld e,a
+    pop af
+    ld (#0x6003),a
+    ld bc,#0x13af
+    out (c),a
+    ld a,e
+    pop ix
+    ret
+  __endasm;
+}
+
+void volume_finish(void)
+{
+  if (volume_dirty) volume_io(1);
+}
 
 void volume_draw(void)
 {
@@ -18,7 +57,7 @@ void volume_draw(void)
 
 void volume_init(void)
 {
-  if (volume_atten == 255) volume_atten = 8; // -4 dB, same starting level as espplay
+  volume_io(0);
   volume_available = 1;
   volume_draw();
 }
@@ -50,6 +89,7 @@ void volume_keys(void)
     if (up) volume_atten = volume_atten >= 4 ? volume_atten - 4 : 0;
     else volume_atten = volume_atten <= 250 ? volume_atten + 4 : 254;
     volume_apply();
+    if (volume_available) volume_dirty = 1;
   }
   wc_key_wait_release();
 }

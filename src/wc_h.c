@@ -15,10 +15,10 @@ static const WC_HDR hdr =
   /* +16 Magic string        */   {'W', 'i', 'l', 'd', 'C', 'o', 'm', 'm', 'a', 'n', 'd', 'e', 'r', 'M', 'D', 'L'},
   /* +32 Format version      */   10,   // WC_PLUGIN_VERSION - v1.09+ needed for the INI param list below (PRM_PL)
   /* +33 -reserved-          */   "",
-  /* +34 Number of pages     */   1,
+  /* +34 Number of pages     */   2,
   /* +35 Page at 0x8000      */   0,
   /* +36 Page definitions    */   {
-  /*  +0 Page, +1 NBlocks    */     {0, N_BLK0}
+  /*  +0 Page, +1 NBlocks    */     {0, N_BLK0}, {1, 3}
   /*                         */   },
   /* +48 -reserved-          */   "",
   /* +64 Extensions          */   {
@@ -32,7 +32,11 @@ static const WC_HDR hdr =
   /* +161 Max file size      */   0xFFFFFFFF,
   /* +165 Plugin name        */   "XM Player + Radio v0.2",
   /* +197 Starting condition */   SC_MENU,   // also run by extension
-  /* +198 -reserved-         */   "",
+  /* +198 reserved; volume record at +228, four levels + complements */
+                                {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                                 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+                                 'X','M','V','O','L','0','0','1',
+                                 8,8,8,8,247,247,247,247},
   /* +260 INI parameters     */   {
   /* record length (incl. this byte): 1+1+11+1+4 = 18 */   18,
   /* default option (1-based)                        */   1,
